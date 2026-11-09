@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: FastMail
+## Notes: Quickly mail duplicate items from your inventory.
+## Author: Assistant
+## Version: 1.0
+
+FastMail.lua
+FastTrade.lua
+FastDeposit.lua

@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Fishing Bar
+## Notes: A small movable fishing toolbar: best pole, best lure, cast/reel, gear flyouts, and fishing/hooked animations.
+## Author: Assistant
+## Version: 1.1.0
+## SavedVariables: FishingBarDB
+## AllowLoadGameType: forever
+## IconTexture: Interface\Icons\Trade_Fishing
+
+FishingBar.lua
+

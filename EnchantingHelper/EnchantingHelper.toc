@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Enchanting Helper
+## Notes: Automatically accepts the "replace this enchant?" confirmation when applying a new enchant over an existing one.
+## Author: Assistant
+## Version: 1.0.1
+## SavedVariables: EnchantingHelperDB
+## AllowLoadGameType: forever
+## IconTexture: Interface\Icons\Trade_Enchanting
+
+EnchantingHelper.lua
+

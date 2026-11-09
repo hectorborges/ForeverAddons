@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Disenchant Window
+## Notes: Lists every disenchantable item in your bags and casts Disenchant on the one you pick. Type /dw to open it; right-drag its icon to move it.
+## Author: Antigravity
+## Version: 1.0.1
+## SavedVariables: DisenchantWindowDB
+
+DisenchantWindow.lua
+

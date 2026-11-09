@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Reload
+## Notes: A tiny movable reload icon. Left-click reloads the UI; right-drag moves it.
+## Author: Assistant
+## Version: 1.0.0
+## SavedVariables: ReloadDB
+## AllowLoadGameType: forever
+## IconTexture: Interface\Buttons\UI-RefreshButton
+
+Reload.lua
