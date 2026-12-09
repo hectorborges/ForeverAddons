@@ -1,0 +1,88 @@
+name: Build macOS client
+
+# Builds "ForeverAddons Client.app" for Apple Silicon and Intel on real macOS
+# runners. Works from a repo where the client source lives in either
+# `client-app/` or `app/`; the app icon is read from `<source>/assets/app.icns`.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "mac-*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14        # Apple Silicon
+            label: apple-silicon
+          - runner: macos-15-intel  # Intel (replaces the retired macos-13)
+            label: intel
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pyinstaller
+
+      - name: Build the app bundle
+        run: |
+          if [ -d client-app ]; then SRC=client-app; else SRC=app; fi
+          echo "Building from $SRC"
+          python -m PyInstaller \
+            --noconfirm --clean --windowed --onedir \
+            --name "ForeverAddons Client" \
+            --icon "$SRC/assets/app.icns" \
+            --paths "$SRC" \
+            --add-data "$SRC/foreveraddons/ui:foreveraddons/ui" \
+            --distpath "dist-mac" --workpath "build-mac" --specpath "build-mac" \
+            "$SRC/run_client.py"
+
+      - name: Tidy Info.plist
+        run: |
+          PLIST="dist-mac/ForeverAddons Client.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.hectorborges.foreveraddons.client" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.0" "$PLIST" || true
+
+      - name: Zip the bundle
+        run: |
+          ditto -c -k --keepParent "dist-mac/ForeverAddons Client.app" \
+            "ForeverAddons-Client-macOS-${{ matrix.label }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForeverAddons-Client-macOS-${{ matrix.label }}
+          path: ForeverAddons-Client-macOS-${{ matrix.label }}.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/mac-')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: macOS client ${{ github.ref_name }}
+          body: |
+            Forever Addons client for macOS.
+
+            * `apple-silicon` - every Mac from 2020 onwards (M1/M2/M3/M4)
+            * `intel` - older Intel Macs
+
+            Unzip and double-click the app. macOS will warn that it is from an
+            unidentified developer: right-click the app, choose **Open**, then
+            **Open** again. Only needed once.
+          files: artifacts/*.zip
