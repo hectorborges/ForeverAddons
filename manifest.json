@@ -308,10 +308,82 @@
       "size": 6351,
       "title": "Reload",
       "version": "1.0.0"
+    },
+    {
+      "author": "hecto",
+      "fileCount": 11,
+      "files": [
+        {
+          "path": "AHBar.lua",
+          "sha256": "0f9d1462bb1d5ff7fddca301edeb2b05f9084eb3560ed9d526cfa1dff0ee4141",
+          "size": 10574
+        },
+        {
+          "path": "Catalog.lua",
+          "sha256": "3dbcc2d16d6dff54842194f1dde9b95bd474b947879240fe3ef1cb1cf28fa13b",
+          "size": 13610
+        },
+        {
+          "path": "Core.lua",
+          "sha256": "704689e4f117cacc68c095cc3614e0931bf57c45cd0e26f39c547f8fb07e1b2f",
+          "size": 19287
+        },
+        {
+          "path": "Data.lua",
+          "sha256": "f98263a82dd19bb6a1e6d6e2c2a8e5de2e05ebc24c5b66ca729111dbf23e94ce",
+          "size": 348934
+        },
+        {
+          "path": "Disenchant.lua",
+          "sha256": "63e4cc9bf3a8888b41b4bc1f37513b63ce374e6175e28b69e3ebdf20106064f8",
+          "size": 24441
+        },
+        {
+          "path": "Model.lua",
+          "sha256": "56e520b38050ebcca543406cdfbd61eb23307d74eff839b529da2e874d144a1e",
+          "size": 14000
+        },
+        {
+          "path": "Prices.lua",
+          "sha256": "f39b716d108696d65220932a33e684c3f47cb4a3b68255402c052fa4f408d24c",
+          "size": 23347
+        },
+        {
+          "path": "README.md",
+          "sha256": "b7e1f0765e9a085f0eac08fa89d4cdea3ba26a356a7c120383415c84bde13a2b",
+          "size": 13070
+        },
+        {
+          "path": "SalvageDeals.toc",
+          "sha256": "69523618f9c0c31cf7f92db1d5e3dda3d159b9b93aa0a089f101a22a5de90e0c",
+          "size": 506
+        },
+        {
+          "path": "Theme.lua",
+          "sha256": "1f80d1d19619830035414dff126ce796f8104634d8ef942a5b858bc4c4f19fd2",
+          "size": 16577
+        },
+        {
+          "path": "UI.lua",
+          "sha256": "9f530d132b0703242424ad211e66d81a619e9f26bbbaefbd105554f6ed3fc9eb",
+          "size": 74070
+        }
+      ],
+      "folder": "SalvageDeals",
+      "gameType": "forever",
+      "hash": "426c63542b1a8cfe9e9fcb20d3646cd57f27912c0f9e43e1a60367c9a4304c80",
+      "icon": "Interface\\Icons\\Trade_Enchanting",
+      "id": "SalvageDeals",
+      "interface": 16001,
+      "notes": "Ranks every craftable weapon and armour by what its disenchant materials actually sell for at the auction house. Craft it, break it, sell what falls out.",
+      "savedVariables": "SalvageDealsDB",
+      "size": 558416,
+      "title": "Salvage Deals",
+      "version": "1.0.0"
     }
   ],
   "branch": "main",
-  "generated": "2026-12-09T07:54:57Z",
+  "generated": "2026-12-09T07:56:41Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",

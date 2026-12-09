@@ -1,0 +1,407 @@
+--[[--------------------------------------------------------------------------
+Salvage Deals - the recipe catalogue.
+
+Two layers, in order of authority:
+
+  1. the bundled catalogue (Data.lua), generated from the server's public
+     crafting feed.  It is the only source that knows every profession without
+     the player having to own it, and it includes this server's custom recipes.
+  2. whatever the client says.  Opening a profession window re-reads every
+     recipe's real schematic and overwrites the bundled row, so a hotfix or a
+     recipe the feed never saw wins immediately.
+
+Nothing here guesses: a recipe with no output item is dropped, and a reagent
+slot that accepts several items keeps all of them so the cheaper one is priced.
+---------------------------------------------------------------------------]]--
+
+local ADDON, ns = ...
+
+local Catalog = {}
+ns.Catalog = Catalog
+
+local VERIFY_CHUNK = 25          -- recipes read per timer tick
+local VERIFY_SESSION_TTL = 900   -- re-verify a profession at most every 15 min
+
+local records = {}               -- [recipeID] = runtime record
+local ordered = {}               -- array of runtime records, stable order
+local reagentUse = {}            -- itemID -> how many candidates need it
+local reagentList = {}           -- sorted array of itemIDs
+local built = false
+
+local verifyQueue = {}
+local verifyProfession = nil
+local verifiedAt = {}            -- profession name -> GetTime() of last scan
+
+--------------------------------------------------------------------------------
+-- Record helpers
+--------------------------------------------------------------------------------
+
+local function ProfessionName(index)
+    local name = ns.Data.professions[index]
+    return name or "Other"
+end
+
+local function CategoryName(index)
+    return ns.Data.categories[index] or "Misc"
+end
+
+--- A record from the bundled table.
+local function FromData(recipeID, entry)
+    local outputItemID, made, profIndex, catIndex, flat = entry[1], entry[2], entry[3], entry[4], entry[5]
+    if not outputItemID or outputItemID == 0 then return nil end
+
+    local reagents = {}
+    if type(flat) == "table" then
+        for index = 1, #flat - 1, 2 do
+            local itemID, count = tonumber(flat[index]), tonumber(flat[index + 1])
+            if itemID and count and count > 0 then
+                reagents[#reagents + 1] = { ids = { itemID }, count = count }
+            end
+        end
+    end
+    if #reagents == 0 then return nil end
+
+    return {
+        recipeID = recipeID,
+        itemID = outputItemID,
+        made = made or 1,
+        profession = ProfessionName(profIndex),
+        category = CategoryName(catIndex),
+        reagents = reagents,
+        source = "data",
+        learned = nil,
+    }
+end
+
+--- A record the client confirmed (SavedVariables shape).
+local function FromClient(recipeID, entry)
+    local outputItemID = tonumber(entry.item)
+    if not outputItemID or outputItemID == 0 then return nil end
+
+    local reagents = {}
+    for _, row in ipairs(entry.r or {}) do
+        local ids, count = row[1], tonumber(row[2])
+        if type(ids) == "table" then
+            local list = {}
+            for _, id in ipairs(ids) do
+                local value = tonumber(id)
+                if value then list[#list + 1] = value end
+            end
+            if #list > 0 and count and count > 0 then
+                reagents[#reagents + 1] = { ids = list, count = count }
+            end
+        elseif tonumber(ids) and count and count > 0 then
+            reagents[#reagents + 1] = { ids = { tonumber(ids) }, count = count }
+        end
+    end
+    if #reagents == 0 then return nil end
+
+    return {
+        recipeID = recipeID,
+        itemID = outputItemID,
+        made = tonumber(entry.made) or 1,
+        profession = ns.IsText(entry.prof) and entry.prof or "Other",
+        category = ns.IsText(entry.cat) and entry.cat or "Misc",
+        reagents = reagents,
+        source = "client",
+        learned = entry.learned,
+        verifiedAt = entry.at,
+    }
+end
+
+local function SerializeForDB(record)
+    local reagents = {}
+    for _, slot in ipairs(record.reagents) do
+        if #slot.ids == 1 then
+            reagents[#reagents + 1] = { slot.ids[1], slot.count }
+        else
+            reagents[#reagents + 1] = { slot.ids, slot.count }
+        end
+    end
+    return {
+        item = record.itemID,
+        made = record.made,
+        prof = record.profession,
+        cat = record.category,
+        r = reagents,
+        learned = record.learned,
+        at = time(),
+    }
+end
+
+--------------------------------------------------------------------------------
+-- Building the merged catalogue
+--------------------------------------------------------------------------------
+
+function Catalog:Build()
+    records, ordered, reagentUse = {}, {}, {}
+    built = true
+
+    local client = ns:ClientRecipes()
+
+    -- Bundled recipes first, with client-verified rows winning.
+    for recipeID, entry in pairs(ns.Data.recipes) do
+        local record
+        local verified = client[recipeID]
+        if verified then
+            record = FromClient(recipeID, verified)
+        end
+        record = record or FromData(recipeID, entry)
+        if record then
+            records[recipeID] = record
+            ordered[#ordered + 1] = record
+        end
+    end
+
+    -- Recipes the client knows that the bundled data does not.
+    for recipeID, entry in pairs(client) do
+        if not records[recipeID] then
+            local record = FromClient(recipeID, entry)
+            if record then
+                records[recipeID] = record
+                ordered[#ordered + 1] = record
+            end
+        end
+    end
+
+    table.sort(ordered, function(a, b)
+        if a.profession == b.profession then
+            return (ns:ItemName(a.itemID)) < (ns:ItemName(b.itemID))
+        end
+        return a.profession < b.profession
+    end)
+
+    -- How many disenchantable recipes need each reagent: the pricing order.
+    for _, record in ipairs(ordered) do
+        local item = ns:Item(record.itemID)
+        -- Vendor flips need their reagents priced as much as salvage does.
+        if item and (ns.IsDisenchantable(item) or (item.vendorSell or 0) > 0) then
+            for _, slot in ipairs(record.reagents) do
+                for _, id in ipairs(slot.ids) do
+                    reagentUse[id] = (reagentUse[id] or 0) + 1
+                end
+            end
+        end
+    end
+
+    reagentList = {}
+    for id in pairs(reagentUse) do reagentList[#reagentList + 1] = id end
+    table.sort(reagentList, function(a, b)
+        local ua, ub = reagentUse[a] or 0, reagentUse[b] or 0
+        if ua == ub then return a < b end
+        return ua > ub
+    end)
+
+    ns.Events:Fire(ns.EVENT.CATALOG, ordered)
+end
+
+function Catalog:Load()
+    if not built then self:Build() end
+end
+
+function Catalog:Records()
+    if not built then self:Build() end
+    return ordered
+end
+
+function Catalog:Record(recipeID)
+    if not built then self:Build() end
+    return records[tonumber(recipeID)]
+end
+
+function Catalog:ReagentIDs()
+    if not built then self:Build() end
+    return reagentList
+end
+
+--- Every item the price book wants: reagents first (they decide the cost),
+--- then the disenchant materials that no recipe consumes.
+function Catalog:PricePlan(onlyMissing)
+    if not built then self:Build() end
+
+    local seen, plan = {}, {}
+    for _, id in ipairs(reagentList) do
+        if not seen[id] then
+            seen[id] = true
+            plan[#plan + 1] = id
+        end
+    end
+    for materialID in pairs(ns.Disenchant.Materials) do
+        if not seen[materialID] then
+            seen[materialID] = true
+            plan[#plan + 1] = materialID
+        end
+    end
+
+    if not onlyMissing then return plan end
+
+    local fresh, filtered = {}, {}
+    for _, id in ipairs(plan) do
+        local age = ns.Prices:Age(id)
+        if not age or age > 6 * 3600 then filtered[#filtered + 1] = id end
+    end
+    return filtered
+end
+
+function Catalog:ProfessionCounts()
+    local counts = {}
+    for _, record in ipairs(self:Records()) do
+        counts[record.profession] = (counts[record.profession] or 0) + 1
+    end
+    return counts
+end
+
+--------------------------------------------------------------------------------
+-- Client verification
+--------------------------------------------------------------------------------
+
+local function CurrentProfession()
+    local T = C_TradeSkillUI
+    if not T then return nil end
+    local info = ns.Safe(T.GetChildProfessionInfo) or ns.Safe(T.GetBaseProfessionInfo)
+    if type(info) ~= "table" then return nil end
+    local name = info.professionName or info.parentProfessionName or info.name
+    if ns.IsText(name) then return name end
+    return nil
+end
+
+local function ReadSchematic(recipeID)
+    local T = C_TradeSkillUI
+    if not (T and T.GetRecipeSchematic) then return nil end
+
+    local schematic = ns.Safe(T.GetRecipeSchematic, recipeID, false)
+    if type(schematic) ~= "table" then return nil end
+
+    local itemID = tonumber(schematic.outputItemID)
+    if not itemID or itemID == 0 then return nil end
+
+    local reagents = {}
+    for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
+        if slot.required ~= false then
+            local count = tonumber(slot.quantityRequired) or 1
+            if count > 0 then
+                local ids = {}
+                for _, reagent in ipairs(slot.reagents or {}) do
+                    if reagent.itemID then ids[#ids + 1] = reagent.itemID end
+                end
+                if #ids > 0 then
+                    reagents[#reagents + 1] = { ids = ids, count = count }
+                end
+            end
+        end
+    end
+    if #reagents == 0 then return nil end
+
+    local made = 1
+    if T.GetRecipeNumItemsProduced then
+        local produced = ns.Safe(T.GetRecipeNumItemsProduced, recipeID)
+        if type(produced) == "number" and produced > 0 then made = produced end
+    end
+
+    local info = ns.Safe(T.GetRecipeInfo, recipeID)
+    local learned = type(info) == "table" and info.learned or nil
+
+    return itemID, made, reagents, learned
+end
+
+local function FlushVerify()
+    if #verifyQueue == 0 then
+        if verifyProfession then
+            verifiedAt[verifyProfession] = GetTime()
+            local profession = verifyProfession
+            verifyProfession = nil
+
+            -- Rebuild the merged table now that the client's answers are in.
+            Catalog:Build()
+            local count = 0
+            for _, record in ipairs(ordered) do
+                if record.profession == profession and record.source == "client" then
+                    count = count + 1
+                end
+            end
+            if count > 0 then
+                ns:Print(("verified %d %s recipes against the client."):format(count, profession))
+            end
+        end
+        if ns.Model then ns.Model:Dirty() end
+        return
+    end
+
+    local database = ns:ClientRecipes()
+    local profession = verifyProfession or "Other"
+    local processed = 0
+
+    while #verifyQueue > 0 and processed < VERIFY_CHUNK do
+        local recipeID = table.remove(verifyQueue, 1)
+        processed = processed + 1
+
+        local itemID, made, reagents, learned = ReadSchematic(recipeID)
+        if itemID then
+            local previous = records[recipeID]
+            local record = {
+                recipeID = recipeID,
+                itemID = itemID,
+                made = made,
+                profession = (profession ~= "Other" and profession) or (previous and previous.profession) or "Other",
+                category = (previous and previous.category) or "Misc",
+                reagents = reagents,
+                source = "client",
+                learned = learned,
+            }
+            database[recipeID] = SerializeForDB(record)
+            records[recipeID] = record
+        end
+    end
+
+    C_Timer.After(0.05, FlushVerify)
+end
+
+--- Read every recipe in the open profession window. Chunked so it cannot stutter.
+function Catalog:VerifyOpenProfession(force)
+    local T = C_TradeSkillUI
+    if not (T and T.GetAllRecipeIDs) then return false end
+
+    local profession = CurrentProfession()
+    if not profession then return false end
+    if not force and verifiedAt[profession] and (GetTime() - verifiedAt[profession]) < VERIFY_SESSION_TTL then
+        return false
+    end
+
+    local ids = ns.Safe(T.GetAllRecipeIDs)
+    if type(ids) ~= "table" or #ids == 0 then return false end
+
+    verifyProfession = profession
+    verifyQueue = {}
+    for _, id in ipairs(ids) do
+        if tonumber(id) then verifyQueue[#verifyQueue + 1] = tonumber(id) end
+    end
+    C_Timer.After(0, FlushVerify)
+    return true, #verifyQueue
+end
+
+function Catalog:OnProfessionWindow()
+    local ok, count = self:VerifyOpenProfession(false)
+    if ok then
+        if ns.Model then ns.Model:Dirty() end
+        return
+    end
+    -- The window is sometimes shown before its recipe list exists; retry once.
+    local profession = CurrentProfession()
+    if not profession or verifiedAt[profession] then return end
+    if self.pendingProfession == profession then return end
+    self.pendingProfession = profession
+    C_Timer.After(1.2, function()
+        self.pendingProfession = nil
+        if CurrentProfession() == profession then
+            Catalog:VerifyOpenProfession(false)
+        end
+    end)
+end
+
+function Catalog:ResetClient()
+    ns:DB().client = {}
+    verifiedAt = {}
+    self:Build()
+    if ns.Model then ns.Model:Dirty() end
+    ns:Print("client-verified recipes forgotten; bundled data is active again.")
+end

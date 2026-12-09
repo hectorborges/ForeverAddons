@@ -1,0 +1,20 @@
+## Interface: 16001
+## AllowLoadGameType: forever
+## Title: Salvage Deals
+## Notes: Ranks every craftable weapon and armour by what its disenchant materials actually sell for at the auction house. Craft it, break it, sell what falls out.
+## Author: hecto
+## Version: 1.0.0
+## SavedVariables: SalvageDealsDB
+## OptionalDeps: Auctionator
+## X-Category: Professions
+## IconTexture: Interface\Icons\Trade_Enchanting
+
+Core.lua
+Data.lua
+Disenchant.lua
+Prices.lua
+Catalog.lua
+Model.lua
+Theme.lua
+UI.lua
+AHBar.lua
