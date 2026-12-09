@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14        # Apple Silicon
+          - runner: macos-latest    # Apple Silicon (current macOS, arm64)
             label: apple-silicon
-          - runner: macos-15-intel  # Intel (replaces the retired macos-13)
+          - runner: macos-15-intel  # Intel (replaces the retired macos-13/macos-14)
             label: intel
     runs-on: ${{ matrix.runner }}
 
