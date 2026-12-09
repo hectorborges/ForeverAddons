@@ -100,6 +100,125 @@ local professions = ns.Catalog:ProfessionCounts()
 ok((professions["Engineering"] or 0) > 100, "engineering recipes counted", professions["Engineering"])
 
 --------------------------------------------------------------------------------
+-- 1b. Recipes that are not in this client build
+--------------------------------------------------------------------------------
+
+ok(ns:Settings().inGameOnly == true, "the in-the-game filter defaults on")
+
+local unavailable, unavailableRow = 0, nil
+for _, record in ipairs(records) do
+    if record.available == false then
+        unavailable = unavailable + 1
+        local row = ns.Model.byRecipe and ns.Model.byRecipe[record.recipeID]
+        if not unavailableRow and row and row.viewEligible then unavailableRow = record end
+    end
+end
+ok(unavailable > 0, "the catalogue knows which recipes this build does not have", unavailable)
+local rawUnavailable = 0
+for _, entry in pairs(ns.Data.recipes) do
+    if entry[6] == 0 then rawUnavailable = rawUnavailable + 1 end
+end
+ok(ns.Data.availability and ns.Data.availability.unavailable == rawUnavailable,
+    "the bundled count agrees", rawUnavailable)
+
+local settings = ns:Settings()
+local fake = {
+    viewEligible = true, inGame = false, profession = "", quality = 2,
+    flags = {}, cost = 100, profit = 1000, margin = 0.5, recipe = {},
+}
+settings.inGameOnly = true
+ok(not ns.Model.PassesFilter(fake, settings), "an out-of-build craft is filtered when the filter is on")
+settings.inGameOnly = false
+ok(ns.Model.PassesFilter(fake, settings), "and is allowed when it is off")
+settings.inGameOnly = true
+
+if unavailableRow then
+    local row = ns.Model.byRecipe and ns.Model.byRecipe[unavailableRow.recipeID]
+    ok(row ~= nil, "the unavailable recipe still has a row behind the toggle", unavailableRow.itemID)
+    if row then
+        ok(row.inGame == false, "the row is marked as out of this build", row.itemID)
+        ok(not ns.Model.PassesFilter(row, ns:Settings()), "and the default filters hide it")
+    end
+end
+
+-- Its unique reagent is not in the scan plan while the filter is on.
+local usedReagents = {}
+for _, record in ipairs(records) do
+    if record.available ~= false then
+        for _, slot in ipairs(record.reagents) do
+            for _, id in ipairs(slot.ids) do usedReagents[id] = true end
+        end
+    end
+end
+local uniqueReagent
+for _, record in ipairs(records) do
+    if record.available == false then
+        for _, slot in ipairs(record.reagents) do
+            for _, id in ipairs(slot.ids) do
+                if not usedReagents[id] then uniqueReagent = uniqueReagent or id end
+            end
+        end
+    end
+end
+ok(uniqueReagent ~= nil, "an out-of-build recipe has a reagent nothing in-build uses", uniqueReagent)
+if uniqueReagent then
+    local function InPlan(itemID)
+        for _, id in ipairs(ns.Catalog:ReagentIDs()) do
+            if id == itemID then return true end
+        end
+        return false
+    end
+    ok(not InPlan(uniqueReagent), "the scan plan skips reagents only out-of-build recipes need",
+        uniqueReagent)
+    ns:SetSetting("inGameOnly", false)
+    ok(InPlan(uniqueReagent), "and prices them when the player asks to see everything", uniqueReagent)
+    ns:SetSetting("inGameOnly", true)
+    ok(not InPlan(uniqueReagent), "then drops them again", uniqueReagent)
+end
+
+--------------------------------------------------------------------------------
+-- 1c. A client read belongs to one build
+--------------------------------------------------------------------------------
+
+local database = ns:DB()
+database.client[990001] = {
+    item = 10504, made = 1, prof = "Engineering", cat = "Misc",
+    r = { { 4304, 8 } }, learned = true, at = time(), build = "1",
+}
+ns.Catalog:Build()
+ok(database.client[990001] == nil, "a recipe read on an older client build is dropped")
+database.client[990002] = {
+    item = 10504, made = 1, prof = "Engineering", cat = "Misc",
+    r = { { 4304, 8 } }, learned = true, at = time(), build = ns:RecipeStamp(),
+}
+ns.Catalog:Build()
+ok(database.client[990002] ~= nil, "a recipe read on this client build is kept")
+local verifiedRow
+for _, record in ipairs(ns.Catalog:Records()) do
+    if record.recipeID == 990002 then verifiedRow = record end
+end
+ok(verifiedRow and verifiedRow.source == "client" and verifiedRow.available == true,
+    "the verified row wins and is in this build")
+database.client[990002] = nil
+ns.Catalog:Build()
+
+--------------------------------------------------------------------------------
+-- 1d. The client's item database is the second opinion
+--------------------------------------------------------------------------------
+
+local instant = C_Item.GetItemInfoInstant
+C_Item.GetItemInfoInstant = function() return nil end
+ns:InvalidateItem()
+ns.Model:Rebuild()
+ok(lens and ns.Model.byRecipe[lens.recipeID] and ns.Model.byRecipe[lens.recipeID].inGame == false,
+    "an item the client does not know makes its craft out-of-build")
+C_Item.GetItemInfoInstant = instant
+ns:InvalidateItem()
+ns.Model:Rebuild()
+ok(lens and ns.Model.byRecipe[lens.recipeID] and ns.Model.byRecipe[lens.recipeID].inGame == true,
+    "and is restored once the client knows it")
+
+--------------------------------------------------------------------------------
 -- 2. Disenchant estimates
 --------------------------------------------------------------------------------
 

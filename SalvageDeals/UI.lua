@@ -713,6 +713,7 @@ local function CreateMainFrame()
 
     sidebar.toggleProfitable = Toggle("Profitable crafts", "onlyProfitable")
     sidebar.toggleKnown = Toggle("Recipes I know", "knownOnly")
+    sidebar.toggleInGame = Toggle("In the game only", "inGameOnly")
     sidebar.toggleThin = Toggle("Hide thin markets", "hideThin")
 
     local minLabel = Theme.Label(sidebar, "MIN PROFIT", Theme.font.body, C.goldDim)
@@ -988,7 +989,7 @@ function UI:Layout()
     local sidebar = self.frame.sidebar
     local frameHeight = self.frame:GetHeight() or 660
     local available = frameHeight - (HEADER_H + 10) - (DETAIL_H + FOOTER_H + 8)
-    local listHeight = math.max(44, available - 244)
+    local listHeight = math.max(44, available - 266)
     sidebar.professionHolder:SetHeight(listHeight)
     sidebar.professionList.scroll:SetHeight(listHeight)
     sidebar.professionList:SetWidth2(SIDEBAR_W - 12)
@@ -1011,7 +1012,7 @@ function UI:Layout()
     sidebar.filterLabel:ClearAllPoints()
     sidebar.filterLabel:SetPoint("TOPLEFT", 0, filterY)
     local toggleY = filterY - 18
-    for _, chip in ipairs({ sidebar.toggleProfitable, sidebar.toggleKnown, sidebar.toggleThin }) do
+    for _, chip in ipairs({ sidebar.toggleProfitable, sidebar.toggleKnown, sidebar.toggleInGame, sidebar.toggleThin }) do
         chip:ClearAllPoints()
         chip:SetPoint("TOPLEFT", 0, toggleY)
         toggleY = toggleY - 22
@@ -1224,6 +1225,7 @@ function UI:RefreshSidebar()
 
     sidebar.toggleProfitable:SetActive(settings.onlyProfitable)
     sidebar.toggleKnown:SetActive(settings.knownOnly)
+    sidebar.toggleInGame:SetActive(settings.inGameOnly ~= false)
     sidebar.toggleThin:SetActive(settings.hideThin)
 
     if (settings.minProfit or 0) > 0 then
@@ -1276,6 +1278,10 @@ function UI:RefreshFooter()
     if #floorBits > 0 then
         self.frame.book:SetText(self.frame.book:GetText()
             .. ("  ·  %s  ·  %d shown"):format(table.concat(floorBits, ", "), counts.visible or 0))
+    end
+    if settings.inGameOnly ~= false and (counts.notInGame or 0) > 0 then
+        self.frame.book:SetText(self.frame.book:GetText()
+            .. ("  ·  %d not in this build"):format(counts.notInGame))
     end
 
     if self.frame.status and (self.frame.status:GetText() or "") == "" then
@@ -1474,6 +1480,9 @@ function UI:RefreshDetail()
     end
     local age = entry.priceAge or 0
     totalText = totalText .. ("  ·  prices %s"):format(ns.Age(age))
+    if entry.inGame == false then
+        totalText = totalText .. "  ·  not in this client build"
+    end
     detail.footer:SetText(totalText)
     detail.footer:SetTextColor(Theme.RGBA((entry.profit or 0) >= 0 and C.greenDim or C.red))
 
@@ -1690,6 +1699,7 @@ local function PrintHelp()
     ns:Print("|cffd8b25c/sd epics one|classic|r - epic disenchant count (one crystal here)")
     ns:Print("|cffd8b25c/sd verify|r - re-read the open profession's recipes")
     ns:Print("|cffd8b25c/sd learn on|off|r - learn real disenchant results")
+    ns:Print("|cffd8b25c/sd ingame on|off|r - hide crafts that are not in this client build")
     ns:Print("|cffd8b25c/sd forget [name]|r - clear measured disenchant results (all, or one item)")
     ns:Print("|cffd8b25c/sd prices|r - forget every stored price")
     ns:Print("|cffd8b25c/sd data|r - what the catalogue covers")
@@ -1779,6 +1789,26 @@ local function HandleSlash(input)
     elseif command == "learn" then
         ns:SetSetting("learn", rest ~= "off")
         ns:Print("learning real disenchants: " .. (rest ~= "off" and "on" or "off"))
+    elseif command == "ingame" or command == "available" or command == "notyet" then
+        local enable
+        if rest == "on" or rest == "yes" or rest == "1" then
+            enable = true
+        elseif rest == "off" or rest == "no" or rest == "0" then
+            enable = false
+        else
+            enable = ns:Settings().inGameOnly ~= true
+        end
+        ns:SetSetting("inGameOnly", enable)
+        if ns.Model then ns.Model:Rebuild() end
+        UI:RefreshSidebar()
+        local counts = ns.Model:Counts()
+        if enable then
+            ns:Print(("showing only crafts this client can make (%d hidden as not in this build).")
+                :format(counts.notInGame or 0))
+        else
+            ns:Print(("showing every catalogued recipe, including %d that are not in this build.")
+                :format(counts.notInGame or 0))
+        end
     elseif command == "forget" then
         if rest == "" then
             ns.Learn:Reset()
@@ -1808,6 +1838,9 @@ local function HandleSlash(input)
         ns:Print(("catalogue %s (%s): %d recipes, %d disenchantable, %d with a disenchant table."):format(
             ns.Data.stamp, ns.Data.source, #ns.Catalog:Records(), counts.total or 0,
             (counts.total or 0) - (counts.unknownDE or 0)))
+        ns:Print(("build %s: %d disenchantable crafts are not in this client build%s."):format(
+            tostring(ns:ClientBuild() or "?"), counts.notInGame or 0,
+            (ns:Settings().inGameOnly ~= false) and " (hidden)" or ""))
         ns:Print(("prices: %d of %d items known; %d ranked; %d profitable."):format(
             priced, reagents, counts.visible or 0, counts.profitable or 0))
     elseif command == "reset" then

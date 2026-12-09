@@ -15,7 +15,7 @@ local ProfitUI = {}
 ns.ProfitUI = ProfitUI
 
 local WIDTH = 440
-local HEADER_H = 212
+local HEADER_H = 257
 local ROW_H = 20
 local MAX_ROWS = 7
 local FOOTER_H = 58
@@ -24,8 +24,11 @@ local frame
 local itemName, subText, costText, cutText
 local sellNetText, sellProfitText, sellNoteText
 local deNetText, deProfitText, deSourceText
-local bestCraftsText, ceilingText, bestText, noteText, statusText
-local ceilingCheck, ceilingGoldBox, ceilingSilverBox, ceilingHit
+local recBuyText, recSellText, recProfitText
+local bestText, noteText, statusText
+local ceilingCheck, ceilingGoldBox, ceilingSilverBox
+local ceilingTotalGoldBox, ceilingTotalSilverBox
+local ownedCheck
 local rows = {}
 local scanButton, marketButton, useBestButton
 
@@ -221,109 +224,103 @@ function ProfitUI:Create()
     deSourceText = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 52, -132, 360, "LEFT")
     SetColor(deSourceText, COLOR_DIM)
 
-    -- The answer to "how many should I craft?" sits above the material table.
-    bestCraftsText = Font(frame, "GameFontNormal", "TOPLEFT", 12, -150, 410, "LEFT")
-    bestCraftsText:SetText("")
+    -- The recommendation, in plain sentences, one after the other.
+    recBuyText = Font(frame, "GameFontNormal", "TOPLEFT", 12, -150, 410, "LEFT")
+    recBuyText:SetText("")
+    recSellText = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 12, -165, 410, "LEFT")
+    recSellText:SetText("")
+    SetColor(recSellText, COLOR_DIM)
+    recProfitText = Font(frame, "GameFontNormal", "TOPLEFT", 12, -179, 410, "LEFT")
+    recProfitText:SetText("")
+    SetColor(recProfitText, COLOR_GREEN)
 
-    local bestCraftsHit = CreateFrame("Button", nil, frame)
-    bestCraftsHit:SetPoint("TOPLEFT", 12, -150)
-    bestCraftsHit:SetSize(410, 15)
-    bestCraftsHit:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Best batch at current prices", 1, 1, 1)
-        local best = ProfitUI.bestCrafts
-        if best then
-            GameTooltip:AddLine(("The optimizer recommends %d crafts for %s%s."):format(
-                best.crafts,
-                best.profit >= 0 and "+" or "-",
-                ns.Market:Money(math.abs(best.profit))), 0.85, 0.85, 0.85, true)
-            if best.materialCap then
-                GameTooltip:AddLine(("Listed and held reagents support %d crafts."):format(
-                    best.materialCap), 0.75, 0.75, 0.75, true)
-            end
-            if best.materialPartial then
-                GameTooltip:AddLine("Held inputs beyond the visible listings use the last reagent price.",
-                    0.95, 0.75, 0.35, true)
-            end
-            if best.crafts >= (best.panelCap or 999) then
-                GameTooltip:AddLine("The panel caps the plan at 999 crafts.",
-                    0.85, 0.65, 0.35, true)
-            end
-            if best.scanCapped then
-                GameTooltip:AddLine("The scan stopped before the end of some listings; the supply cap may be higher.",
-                    0.85, 0.65, 0.35, true)
-            end
-            if best.stale and best.oldestAge then
-                GameTooltip:AddLine(("Prices are %s old; scan again."):format(
-                    ns:AgeText(best.oldestAge)), 0.95, 0.65, 0.35, true)
-            end
-            if best.cashCost then
-                GameTooltip:AddLine(("Missing materials cost %s."):format(
-                    ns.Market:Money(best.cashCost)), 0.75, 0.75, 0.75, true)
-            end
-            if best.gold then
-                GameTooltip:AddLine(("You have %s."):format(
-                    ns.Market:Money(best.gold)), 0.75, 0.75, 0.75, true)
-            end
-            if best.unrestricted then
-                local limit = best.cappedBy == "ceiling" and "your ceiling" or "your gold"
-                GameTooltip:AddLine(("Best overall would be %d crafts, but it needs %s; showing the best within %s."):format(
-                    best.unrestricted.crafts, ns.Market:Money(best.unrestricted.cashCost), limit),
-                    0.95, 0.75, 0.35, true)
-            end
-            GameTooltip:AddLine("Click to use this craft count.", 0.55, 0.9, 1)
-        else
-            GameTooltip:AddLine(ProfitUI.bestReason or "Not enough prices yet.",
+    local recHit = CreateFrame("Button", nil, frame)
+    recHit:SetPoint("TOPLEFT", 12, -150)
+    recHit:SetSize(410, 42)
+    recHit:SetScript("OnEnter", function(self)
+        local batch = ProfitUI.recommend
+        if not batch then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(ProfitUI.recommendReason or "Not enough prices yet.",
                 0.7, 0.7, 0.7, true)
+            GameTooltip:Show()
+            return
         end
+
+        local proceeds = batch.route == "disenchant" and batch.deNet or batch.sellNet
+        local routeName = batch.route == "disenchant" and "the disenchant materials"
+            or "the crafted items"
+        local cost = batch.costBasis == "cash" and batch.cashCost or batch.fullCost
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(ProfitUI.recommendCeiling and "Most for your ceiling"
+            or "Best batch at current prices", 1, 1, 1)
+        GameTooltip:AddLine(("You buy %d crafts for %s."):format(
+            batch.crafts, ns.Market:Money(cost)), 0.85, 0.85, 0.85, true)
+        GameTooltip:AddLine(("You sell %s for %s."):format(
+            routeName, proceeds and ns.Market:Money(proceeds) or "-"), 0.85, 0.85, 0.85, true)
+        if batch.crafts > 0 then
+            GameTooltip:AddLine(("That is %s per craft."):format(
+                ns.Market:Money(batch.profit / batch.crafts)), 0.85, 0.85, 0.85, true)
+        end
+        if batch.costBasis == "cash" then
+            GameTooltip:AddLine("Owned materials are free: only the purchases count.",
+                0.75, 0.85, 0.75, true)
+        end
+        if batch.materialCap then
+            GameTooltip:AddLine(("Listed, held and auctioned reagents support %d crafts."):format(
+                batch.materialCap), 0.75, 0.75, 0.75, true)
+        end
+        if batch.materialPartial then
+            GameTooltip:AddLine("Held inputs beyond the visible listings use the last reagent price.",
+                0.95, 0.75, 0.35, true)
+        end
+        if batch.crafts >= (batch.panelCap or 999) then
+            GameTooltip:AddLine("The panel caps the plan at 999 crafts.",
+                0.85, 0.65, 0.35, true)
+        end
+        if batch.scanCapped then
+            GameTooltip:AddLine("The scan stopped before the end of some listings; the supply cap may be higher.",
+                0.85, 0.65, 0.35, true)
+        end
+        if batch.stale and batch.oldestAge then
+            GameTooltip:AddLine(("Prices are %s old; scan again."):format(
+                ns:AgeText(batch.oldestAge)), 0.95, 0.65, 0.35, true)
+        end
+        if batch.gold then
+            GameTooltip:AddLine(("You have %s."):format(
+                ns.Market:Money(batch.gold)), 0.75, 0.75, 0.75, true)
+        end
+        if batch.unrestricted then
+            local limit = batch.cappedBy == "craft" and "your per-craft ceiling"
+                or batch.cappedBy == "total" and "your total ceiling"
+                or batch.cappedBy == "ceiling" and "your ceiling"
+                or "your gold"
+            GameTooltip:AddLine(("Best overall would be %d crafts, but it needs %s; showing the best within %s."):format(
+                batch.unrestricted.crafts, ns.Market:Money(batch.unrestricted.cashCost), limit),
+                0.95, 0.75, 0.35, true)
+        end
+        if ProfitUI.recommendCeiling and ProfitUI.bestCrafts
+            and ProfitUI.bestCrafts.crafts ~= batch.crafts then
+            GameTooltip:AddLine(("Most profit: %d crafts, %s%s."):format(
+                ProfitUI.bestCrafts.crafts,
+                ProfitUI.bestCrafts.profit >= 0 and "+" or "-",
+                ns.Market:Money(math.abs(ProfitUI.bestCrafts.profit))),
+                0.75, 0.85, 0.75, true)
+        end
+        GameTooltip:AddLine("Click to use this craft count.", 0.55, 0.9, 1)
         GameTooltip:Show()
     end)
-    bestCraftsHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    bestCraftsHit:SetScript("OnClick", function()
-        if ProfitUI.bestCrafts then
-            ns:SetQuantity(ProfitUI.bestCrafts.crafts)
+    recHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    recHit:SetScript("OnClick", function()
+        if ProfitUI.recommend then
+            ns:SetQuantity(ProfitUI.recommend.crafts)
         end
     end)
 
     -- Spend ceiling ------------------------------------------------------------
-    -- Optional: enter a gold/silver cap, and the window also offers the largest
-    -- batch that spends the most of it without going over.
-    ceilingText = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 12, -166, 410, "LEFT")
-    ceilingText:SetText("SPEND CEILING: off")
-    SetColor(ceilingText, COLOR_DIM)
-
-    ceilingHit = CreateFrame("Button", nil, frame)
-    ceilingHit:SetPoint("TOPLEFT", 12, -166)
-    ceilingHit:SetSize(410, 14)
-    ceilingHit:SetScript("OnEnter", function(self)
-        local batch = ProfitUI.spendCrafts
-        if not batch then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Most for your ceiling", 1, 1, 1)
-        GameTooltip:AddLine(("The largest batch whose missing materials cost no more than %s."):format(
-            ns.Market:Money(ns:DB().ceilingCopper or 0)), 0.85, 0.85, 0.85, true)
-        GameTooltip:AddLine(("Use %d crafts: %s%s %s, cash %s."):format(
-            batch.crafts, batch.route == "disenchant" and "DE" or "Sell",
-            batch.profit >= 0 and "+" or "-", ns.Market:Money(math.abs(batch.profit)),
-            ns.Market:Money(batch.cashCost)), 0.85, 0.85, 0.85, true)
-        if batch.profit < 0 then
-            GameTooltip:AddLine("That batch loses money; the profit best still fits the ceiling.",
-                0.95, 0.75, 0.35, true)
-        end
-        GameTooltip:AddLine("Click to set the plan to this craft count.", 0.55, 0.9, 1)
-        GameTooltip:Show()
-    end)
-    ceilingHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    ceilingHit:SetScript("OnClick", function()
-        if ProfitUI.spendCrafts then
-            ns:SetQuantity(ProfitUI.spendCrafts.crafts)
-        end
-    end)
-    ceilingHit:Hide()
-
     ceilingCheck = CreateFrame("Button", nil, frame)
     ceilingCheck:SetSize(86, 16)
-    ceilingCheck:SetPoint("TOPLEFT", 12, -181)
+    ceilingCheck:SetPoint("TOPLEFT", 12, -198)
 
     local ceilingEdge = ceilingCheck:CreateTexture(nil, "ARTWORK")
     ceilingEdge:SetSize(14, 14)
@@ -348,74 +345,161 @@ function ProfitUI:Create()
     ceilingCheck:SetScript("OnClick", function()
         local db = ns:DB()
         db.ceilingOn = not db.ceilingOn
-        if db.ceilingOn and (tonumber(db.ceilingCopper) or 0) <= 0 then
+        if db.ceilingOn
+            and (tonumber(db.ceilingCopper) or 0) <= 0
+            and (tonumber(db.ceilingTotalCopper) or 0) <= 0 then
             db.ceilingCopper = ns.Profit:PlayerGold() or 0
         end
         ProfitUI:Refresh()
     end)
     ceilingCheck:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Spend ceiling", 1, 1, 1)
-        GameTooltip:AddLine("Cap the batch at a gold amount. The profit best stays", 0.85, 0.85, 0.85)
-        GameTooltip:AddLine("under it, and the line above offers the largest batch", 0.85, 0.85, 0.85)
-        GameTooltip:AddLine("that fits, even when a bigger one would earn less.", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("Spend ceilings", 1, 1, 1)
+        GameTooltip:AddLine("Per craft caps the cash spent on one craft;", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("Total caps the cash spent on the whole batch.", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("0 means no cap on that row. Your gold still caps", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("the batch either way.", 0.85, 0.85, 0.85)
         GameTooltip:Show()
     end)
     ceilingCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     ceilingGoldBox = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
     ceilingGoldBox:SetSize(52, 20)
-    ceilingGoldBox:SetPoint("TOPLEFT", 104, -180)
+    ceilingGoldBox:SetPoint("TOPLEFT", 104, -197)
     ceilingGoldBox:SetAutoFocus(false)
     ceilingGoldBox:SetNumeric(true)
     ceilingGoldBox:SetMaxLetters(7)
     ceilingGoldBox:SetJustifyH("RIGHT")
 
-    local ceilingGoldLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 158, -182, 12, "LEFT")
+    local ceilingGoldLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 158, -199, 12, "LEFT")
     ceilingGoldLabel:SetText("g")
     SetColor(ceilingGoldLabel, COLOR_DIM)
 
     ceilingSilverBox = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
     ceilingSilverBox:SetSize(36, 20)
-    ceilingSilverBox:SetPoint("TOPLEFT", 174, -180)
+    ceilingSilverBox:SetPoint("TOPLEFT", 174, -197)
     ceilingSilverBox:SetAutoFocus(false)
     ceilingSilverBox:SetNumeric(true)
     ceilingSilverBox:SetMaxLetters(2)
     ceilingSilverBox:SetJustifyH("RIGHT")
 
-    local ceilingSilverLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 212, -182, 12, "LEFT")
+    local ceilingSilverLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 212, -199, 12, "LEFT")
     ceilingSilverLabel:SetText("s")
     SetColor(ceilingSilverLabel, COLOR_DIM)
 
-    local function CommitCeiling()
-        local gold = math.max(0, math.floor(tonumber(ceilingGoldBox:GetText()) or 0))
+    local perCraftHint = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 230, -199, 80, "LEFT")
+    perCraftHint:SetText("per craft")
+    SetColor(perCraftHint, COLOR_DIM)
+
+    -- Total cap row -----------------------------------------------------------
+    local totalLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 12, -223, 88, "LEFT")
+    totalLabel:SetText("Total cap")
+    SetColor(totalLabel, COLOR_DIM)
+
+    ceilingTotalGoldBox = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    ceilingTotalGoldBox:SetSize(52, 20)
+    ceilingTotalGoldBox:SetPoint("TOPLEFT", 104, -221)
+    ceilingTotalGoldBox:SetAutoFocus(false)
+    ceilingTotalGoldBox:SetNumeric(true)
+    ceilingTotalGoldBox:SetMaxLetters(7)
+    ceilingTotalGoldBox:SetJustifyH("RIGHT")
+
+    local totalGoldLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 158, -223, 12, "LEFT")
+    totalGoldLabel:SetText("g")
+    SetColor(totalGoldLabel, COLOR_DIM)
+
+    ceilingTotalSilverBox = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    ceilingTotalSilverBox:SetSize(36, 20)
+    ceilingTotalSilverBox:SetPoint("TOPLEFT", 174, -221)
+    ceilingTotalSilverBox:SetAutoFocus(false)
+    ceilingTotalSilverBox:SetNumeric(true)
+    ceilingTotalSilverBox:SetMaxLetters(2)
+    ceilingTotalSilverBox:SetJustifyH("RIGHT")
+
+    local totalSilverLabel = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 212, -223, 12, "LEFT")
+    totalSilverLabel:SetText("s")
+    SetColor(totalSilverLabel, COLOR_DIM)
+
+    local function CommitBox(goldBox, silverBox, key)
+        local gold = math.max(0, math.floor(tonumber(goldBox:GetText()) or 0))
         local silver = math.max(0, math.min(99,
-            math.floor(tonumber(ceilingSilverBox:GetText()) or 0)))
+            math.floor(tonumber(silverBox:GetText()) or 0)))
         local copper = gold * 10000 + silver * 100
-        if (tonumber(ns:DB().ceilingCopper) or 0) ~= copper then
-            ns:DB().ceilingCopper = copper
+        if (tonumber(ns:DB()[key]) or 0) ~= copper then
+            ns:DB()[key] = copper
             ProfitUI:Refresh()
         end
     end
-    for _, box in ipairs({ ceilingGoldBox, ceilingSilverBox }) do
-        box:SetScript("OnEnterPressed", function(self)
-            CommitCeiling()
-            self:ClearFocus()
-        end)
-        box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-        box:SetScript("OnEditFocusLost", CommitCeiling)
-        box:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine("Spend ceiling", 1, 1, 1)
-            GameTooltip:AddLine("Gold and silver you will not go over for this batch.", 0.85, 0.85, 0.85)
-            GameTooltip:Show()
-        end)
-        box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local function WireBoxes(goldBox, silverBox, key, title, line)
+        for _, box in ipairs({ goldBox, silverBox }) do
+            box:SetScript("OnEnterPressed", function(self)
+                CommitBox(goldBox, silverBox, key)
+                self:ClearFocus()
+            end)
+            box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+            box:SetScript("OnEditFocusLost", function()
+                CommitBox(goldBox, silverBox, key)
+            end)
+            box:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(title, 1, 1, 1)
+                GameTooltip:AddLine(line, 0.85, 0.85, 0.85, true)
+                GameTooltip:Show()
+            end)
+            box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        end
     end
+    WireBoxes(ceilingGoldBox, ceilingSilverBox, "ceilingCopper",
+        "Per-craft ceiling", "Gold and silver allowed on one craft. 0 = no cap.")
+    WireBoxes(ceilingTotalGoldBox, ceilingTotalSilverBox, "ceilingTotalCopper",
+        "Total ceiling", "Gold and silver allowed for the whole batch. 0 = no cap.")
+
+    -- Owned materials are free -------------------------------------------------
+    ownedCheck = CreateFrame("Button", nil, frame)
+    ownedCheck:SetSize(180, 16)
+    ownedCheck:SetPoint("TOPLEFT", 236, -222)
+
+    local ownedEdge = ownedCheck:CreateTexture(nil, "ARTWORK")
+    ownedEdge:SetSize(14, 14)
+    ownedEdge:SetPoint("LEFT", 0, 0)
+    ownedEdge:SetColorTexture(0.55, 0.51, 0.44, 0.95)
+    local ownedFill = ownedCheck:CreateTexture(nil, "ARTWORK", nil, 1)
+    ownedFill:SetSize(12, 12)
+    ownedFill:SetPoint("CENTER", ownedEdge, "CENTER", 0, 0)
+    ownedFill:SetColorTexture(0.05, 0.05, 0.07, 1)
+    ownedCheck.tick = ownedCheck:CreateTexture(nil, "OVERLAY")
+    ownedCheck.tick:SetSize(14, 14)
+    ownedCheck.tick:SetPoint("CENTER", ownedEdge, "CENTER", 0, 0)
+    ownedCheck.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    ownedCheck.label = Font(ownedCheck, "GameFontHighlightSmall", "LEFT", 20, 0, 155, "LEFT")
+    ownedCheck.label:SetText("Owned mats free")
+    ownedCheck:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+    local ownedHover = ownedCheck:GetHighlightTexture()
+    if ownedHover then
+        ownedHover:SetAllPoints()
+        ownedHover:SetVertexColor(1, 0.88, 0.6, 0.10)
+    end
+    ownedCheck:SetScript("OnClick", function()
+        local db = ns:DB()
+        db.ownedFree = not db.ownedFree
+        ProfitUI:Refresh()
+    end)
+    ownedCheck:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Owned materials are free", 1, 1, 1)
+        GameTooltip:AddLine("Charge only the materials you still have to buy.", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("What you own is free up to what the batch uses;", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("extra stock is ignored.", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Applies to the whole window, including the ceiling.", 0.75, 0.75, 0.75)
+        GameTooltip:AddLine("Counts bags, bank, mailbox and your active auctions.", 0.75, 0.75, 0.75)
+        GameTooltip:Show()
+    end)
+    ownedCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- Disenchant materials table ---------------------------------------------
     local function Label(text, x, width, justify)
-        local fs = Font(frame, "GameFontNormalSmall", "TOPLEFT", x, -201, width, justify)
+        local fs = Font(frame, "GameFontNormalSmall", "TOPLEFT", x, -246, width, justify)
         fs:SetText(text)
         SetColor(fs, COLOR_DIM)
     end
@@ -462,18 +546,18 @@ function ProfitUI:Create()
     useBestButton:SetPoint("LEFT", marketButton, "RIGHT", 6, 0)
     useBestButton:SetText("Use best")
     useBestButton:SetScript("OnClick", function()
-        if ProfitUI.bestCrafts then
-            ns:SetQuantity(ProfitUI.bestCrafts.crafts)
+        if ProfitUI.recommend then
+            ns:SetQuantity(ProfitUI.recommend.crafts)
         end
     end)
     useBestButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Use the best craft count", 1, 1, 1)
-        if ProfitUI.bestCrafts then
+        GameTooltip:AddLine("Use the suggested craft count", 1, 1, 1)
+        if ProfitUI.recommend then
             GameTooltip:AddLine(("Set the plan to %d crafts."):format(
-                ProfitUI.bestCrafts.crafts), 0.8, 0.8, 0.8)
+                ProfitUI.recommend.crafts), 0.8, 0.8, 0.8)
         else
-            GameTooltip:AddLine(ProfitUI.bestReason or "Not enough prices yet.",
+            GameTooltip:AddLine(ProfitUI.recommendReason or "Not enough prices yet.",
                 0.7, 0.7, 0.7, true)
         end
         GameTooltip:Show()
@@ -503,27 +587,15 @@ function ProfitUI:Status(text, color)
     end
 end
 
---- Whether a batch's figure is an estimate rather than a solid number.
-local function BatchUncertain(batch)
-    if not batch then return false end
-    local uncertain = batch.stale or batch.materialPartial
-    if batch.route == "disenchant" then
-        if batch.deSource == "item" then
-            -- The item-specific result is exact.
-        elseif batch.deSource == "measured" then
-            uncertain = uncertain or (batch.deSamples or 0) < 10
-        else
-            uncertain = true
-        end
-    end
-    return uncertain and true or false
-end
-
 function ProfitUI:Refresh()
     if not frame or not frame:IsShown() then return end
 
-    local bill = ns.Bill:Build(ns:SelectedRecipeID(), ns:Quantity())
-    local analysis = ns.Profit:Analyze(bill)
+    local ownedFree = ns:DB().ownedFree and true or false
+    -- "Owned free" is a view of the whole window: the bill is built with
+    -- everything the player owns and the analysis is priced as cash, so the
+    -- recommendation and the current profit answer the same question.
+    local bill = ns.Bill:Build(ns:SelectedRecipeID(), ns:Quantity(), ownedFree)
+    local analysis = ns.Profit:Analyze(bill, ownedFree)
     self.bill = bill
     self.analysis = analysis
 
@@ -539,20 +611,26 @@ function ProfitUI:Refresh()
         deNetText:SetText("")
         deProfitText:SetText("")
         deSourceText:SetText("")
+        recBuyText:SetText("")
+        recSellText:SetText("")
+        recProfitText:SetText("")
         bestText:SetText("")
+        bestText:Hide()
         noteText:SetText("")
         statusText:SetText("")
-        bestCraftsText:SetText("")
-        ceilingText:SetText("SPEND CEILING: off")
-        SetColor(ceilingText, COLOR_DIM)
-        ceilingHit:Hide()
         ceilingCheck:Disable()
         ceilingCheck.tick:Hide()
         ceilingGoldBox:Disable()
         ceilingSilverBox:Disable()
+        ceilingTotalGoldBox:Disable()
+        ceilingTotalSilverBox:Disable()
+        ownedCheck:Disable()
+        ownedCheck.tick:Hide()
         self.bestCrafts = nil
         self.bestReason = nil
-        self.spendCrafts = nil
+        self.recommend = nil
+        self.recommendReason = nil
+        self.recommendCeiling = nil
         useBestButton:SetText("Use best")
         useBestButton:Disable()
         for index = 1, MAX_ROWS do rows[index]:Hide() end
@@ -564,83 +642,87 @@ function ProfitUI:Refresh()
 
     local bestCrafts, bestReason
     local db = ns:DB()
-    local ceilingOn = db.ceilingOn and (tonumber(db.ceilingCopper) or 0) > 0
-    local ceiling = ceilingOn and (tonumber(db.ceilingCopper) or 0) or nil
+    local ceilingEnabled = db.ceilingOn and true or false
+    local ceilingCopper = tonumber(db.ceilingCopper) or 0
+    local ceilingTotalCopper = tonumber(db.ceilingTotalCopper) or 0
+    local ceilingOn = ceilingEnabled and (ceilingCopper > 0 or ceilingTotalCopper > 0)
     local spend, spendReason
     if ns.Price and ns.Price.scanning then
         bestReason = "scanning - best batch will update"
     else
         bestCrafts, bestReason, _, spend, spendReason =
-            ns.Profit:BestCrafts(bill, nil, ceiling)
+            ns.Profit:BestCrafts(bill, nil,
+                ceilingEnabled and ceilingCopper or 0, ownedFree,
+                ceilingEnabled and ceilingTotalCopper or 0)
     end
     self.bestCrafts = bestCrafts
     self.bestReason = bestReason
-    self.spendCrafts = ceilingOn and spend or nil
 
     -- Ceiling controls --------------------------------------------------------
     ceilingCheck:Enable()
-    if ceilingOn then ceilingCheck.tick:Show() else ceilingCheck.tick:Hide() end
-    if ceilingOn then
-        ceilingGoldBox:Enable()
-        ceilingSilverBox:Enable()
-    else
-        ceilingGoldBox:Disable()
-        ceilingSilverBox:Disable()
+    if ceilingEnabled then ceilingCheck.tick:Show() else ceilingCheck.tick:Hide() end
+    for _, box in ipairs({ ceilingGoldBox, ceilingSilverBox,
+        ceilingTotalGoldBox, ceilingTotalSilverBox }) do
+        if ceilingEnabled then box:Enable() else box:Disable() end
     end
-    local ceilingCopper = tonumber(db.ceilingCopper) or 0
+    ownedCheck:Enable()
+    if ownedFree then ownedCheck.tick:Show() else ownedCheck.tick:Hide() end
     if not ceilingGoldBox:HasFocus() then
         ceilingGoldBox:SetText(tostring(math.floor(ceilingCopper / 10000)))
     end
     if not ceilingSilverBox:HasFocus() then
         ceilingSilverBox:SetText(("%02d"):format(math.floor((ceilingCopper % 10000) / 100)))
     end
-
-    if not ceilingOn then
-        ceilingText:SetText("SPEND CEILING: off  -  tick to cap the batch")
-        SetColor(ceilingText, COLOR_DIM)
-        ceilingHit:Hide()
-    elseif spend then
-        local mark = BatchUncertain(spend) and "~" or ""
-        local route = spend.route == "disenchant" and "DE " or "Sell "
-        local sign = spend.profit >= 0 and "+" or "-"
-        ceilingText:SetText(("SPEND CEILING %s: %d crafts - %s%s %s%s  (uses %s)"):format(
-            ns.Market:Money(ceilingCopper), spend.crafts, route, mark, sign,
-            ns.Market:Money(math.abs(spend.profit)), ns.Market:Money(spend.cashCost)))
-        SetColor(ceilingText, spend.profit >= 0 and COLOR_GREEN or COLOR_RED)
-        ceilingHit:Show()
-    else
-        ceilingText:SetText(("SPEND CEILING %s: %s"):format(
-            ns.Market:Money(ceilingCopper),
-            (ns.Price and ns.Price.scanning) and "scanning - will update"
-                or (spendReason or "no batch fits")))
-        SetColor(ceilingText, COLOR_AMBER)
-        ceilingHit:Hide()
+    if not ceilingTotalGoldBox:HasFocus() then
+        ceilingTotalGoldBox:SetText(tostring(math.floor(ceilingTotalCopper / 10000)))
+    end
+    if not ceilingTotalSilverBox:HasFocus() then
+        ceilingTotalSilverBox:SetText(("%02d"):format(
+            math.floor((ceilingTotalCopper % 10000) / 100)))
     end
 
-    if bestCrafts then
-        local route = bestCrafts.route == "disenchant" and "DE" or "Sell"
-        local sign = bestCrafts.profit >= 0 and "+" or "-"
-        local mark = BatchUncertain(bestCrafts) and "~" or ""
-        local cap = ""
-        if bestCrafts.crafts >= (bestCrafts.panelCap or 999) then
-            cap = " (max)"
-        elseif bestCrafts.unrestricted and bestCrafts.affordableCap
-            and bestCrafts.crafts >= bestCrafts.affordableCap then
-            cap = bestCrafts.cappedBy == "ceiling" and " (ceiling)" or " (gold)"
-        elseif bestCrafts.materialCap and bestCrafts.crafts >= bestCrafts.materialCap then
-            cap = (bestCrafts.marketCap and bestCrafts.crafts >= bestCrafts.marketCap)
-                and " (all listed)" or " (stock)"
+    -- The recommendation: with a ceiling, the largest batch that fits;
+    -- otherwise the most profitable one.  One batch, three plain sentences.
+    local recommend, recommendReason, recommendCeiling
+    if ceilingOn and spend then
+        recommend, recommendReason, recommendCeiling = spend, spendReason, true
+    else
+        recommend, recommendReason = bestCrafts, bestReason
+    end
+    self.recommend = recommend
+    self.recommendReason = recommendReason
+    self.recommendCeiling = recommendCeiling
+
+    if recommend then
+        local proceeds = recommend.route == "disenchant" and recommend.deNet
+            or recommend.sellNet
+        -- Same cost basis as the profit: cash when owned is free, replacement
+        -- value otherwise.  That keeps buy - sell - profit adding up.
+        local cost = recommend.costBasis == "cash" and recommend.cashCost
+            or recommend.fullCost
+        recBuyText:SetText(("You buy %d crafts for %s"):format(
+            recommend.crafts, ns.Market:Money(cost)))
+        SetColor(recBuyText, COLOR_TEXT)
+        recSellText:SetText(("You sell %s for %s"):format(
+            recommend.route == "disenchant" and "the disenchant materials"
+                or "the crafted items",
+            proceeds and ns.Market:Money(proceeds) or "-"))
+        if recommend.profit >= 0 then
+            recProfitText:SetText(("You make %s in profit"):format(
+                ns.Market:Money(recommend.profit)))
+            SetColor(recProfitText, COLOR_GREEN)
+        else
+            recProfitText:SetText(("You lose %s"):format(
+                ns.Market:Money(-recommend.profit)))
+            SetColor(recProfitText, COLOR_RED)
         end
-        local noun = bestCrafts.crafts == 1 and "craft" or "crafts"
-        bestCraftsText:SetText(("BEST BATCH: %d %s%s  -  %s%s %s%s"):format(
-            bestCrafts.crafts, noun, cap, mark, route, sign,
-            ns.Market:Money(math.abs(bestCrafts.profit))))
-        SetColor(bestCraftsText, bestCrafts.profit >= 0 and COLOR_GREEN or COLOR_RED)
-        useBestButton:SetText(("Use %d"):format(bestCrafts.crafts))
+        useBestButton:SetText(("Use %d"):format(recommend.crafts))
         useBestButton:Enable()
     else
-        bestCraftsText:SetText("BEST BATCH: " .. (bestReason or "not enough prices"))
-        SetColor(bestCraftsText, COLOR_AMBER)
+        recBuyText:SetText(recommendReason or "not enough prices")
+        SetColor(recBuyText, COLOR_AMBER)
+        recSellText:SetText("")
+        recProfitText:SetText("")
         useBestButton:SetText("Use best")
         useBestButton:Disable()
     end
@@ -654,19 +736,22 @@ function ProfitUI:Refresh()
 
     local perCraft = (analysis.crafts or 0) > 0
         and analysis.fullCost / analysis.crafts or 0
-    costText:SetText(("Materials %s (%s each)  -  cash now %s"):format(
-        ns.Market:Money(analysis.fullCost), ns.Market:Money(perCraft),
-        ns.Market:Money(analysis.cashCost)))
+    costText:SetText(("CURRENT PLAN (%d crafts):  SPEND %s  -  materials %s (%s each)"):format(
+        bill.crafts or 0, ns.Market:Money(analysis.cashCost),
+        ns.Market:Money(analysis.fullCost), ns.Market:Money(perCraft)))
 
     -- Sell -------------------------------------------------------------------
     if analysis.sell then
         sellNetText:SetText(("market %s  -  net %s"):format(
             ns.Market:Money(analysis.sellGross), ns.Market:Money(analysis.sellNet)))
         if analysis.sellProfit then
-            local text = ("%s%s  (%d%%)"):format(
+            local text = ("%s%s"):format(
                 analysis.sellProfit >= 0 and "+" or "-",
-                ns.Market:Money(math.abs(analysis.sellProfit)),
-                math.floor((analysis.sellMargin or 0) * 100 + 0.5))
+                ns.Market:Money(math.abs(analysis.sellProfit)))
+            if analysis.costBasis ~= "cash" then
+                text = text .. ("  (%d%%)"):format(
+                    math.floor((analysis.sellMargin or 0) * 100 + 0.5))
+            end
             sellProfitText:SetText(text)
             SetColor(sellProfitText, analysis.sellProfit >= 0 and COLOR_GREEN or COLOR_RED)
         else
@@ -679,7 +764,6 @@ function ProfitUI:Refresh()
         sellNetText:SetText("no price for the crafted item")
         sellProfitText:SetText("")
         sellNoteText:SetText("")
-        SetColor(sellNoteText, COLOR_DIM)
     end
 
     -- Disenchant -------------------------------------------------------------
@@ -687,10 +771,13 @@ function ProfitUI:Refresh()
         deNetText:SetText(("mats %s  -  net %s"):format(
             ns.Market:Money(analysis.deGross), ns.Market:Money(analysis.deNet)))
         if analysis.deProfit then
-            local text = ("%s%s  (%d%%)"):format(
+            local text = ("%s%s"):format(
                 analysis.deProfit >= 0 and "+" or "-",
-                ns.Market:Money(math.abs(analysis.deProfit)),
-                math.floor((analysis.deMargin or 0) * 100 + 0.5))
+                ns.Market:Money(math.abs(analysis.deProfit)))
+            if analysis.costBasis ~= "cash" then
+                text = text .. ("  (%d%%)"):format(
+                    math.floor((analysis.deMargin or 0) * 100 + 0.5))
+            end
             deProfitText:SetText(text)
             SetColor(deProfitText, analysis.deProfit >= 0 and COLOR_GREEN or COLOR_RED)
         else
@@ -773,21 +860,15 @@ function ProfitUI:Refresh()
         end
     end
 
-    -- Best / notes -----------------------------------------------------------
-    if analysis.available then
-        local route = analysis.bestRoute == "disenchant" and "DISENCHANT" or "SELL"
-        local sign = analysis.bestProfit >= 0 and "+" or "-"
-        local mark = analysis.bestUncertain and "~" or ""
-        bestText:SetText(("CURRENT: %s%s %s%s  (%d%%)"):format(
-            mark, route, sign, ns.Market:Money(math.abs(analysis.bestProfit)),
-            math.floor((analysis.bestMargin or 0) * 100 + 0.5)))
-        local color = analysis.bestProfit >= 0 and COLOR_GREEN or COLOR_RED
-        SetColor(bestText, color)
-    else
-        bestText:SetText("CURRENT: needs prices - press Scan prices")
-        SetColor(bestText, COLOR_DIM)
-    end
+    -- The window shrinks to the table it actually has, so it cannot run off
+    -- the bottom of the screen just because a recipe has few materials.
+    local rowsUsed = math.max(shown, 1)
+    local tableBottom = -HEADER_H - rowsUsed * ROW_H
 
+    -- Notes ------------------------------------------------------------------
+    bestText:Hide()
+    noteText:ClearAllPoints()
+    noteText:SetPoint("TOPLEFT", 12, tableBottom - 22)
     noteText:SetText(table.concat(analysis.notes or {}, " "))
     if #(analysis.notes or {}) > 0 then
         SetColor(noteText, COLOR_AMBER)
@@ -810,7 +891,7 @@ function ProfitUI:Refresh()
         .. (gold and ("  Gold: " .. ns.Market:Money(gold)) or ""))
     SetColor(statusText, COLOR_DIM)
 
-    frame:SetHeight(HEADER_H + MAX_ROWS * ROW_H + 148 + FOOTER_H)
+    frame:SetHeight(HEADER_H + rowsUsed * ROW_H + 108 + FOOTER_H)
 end
 
 function ProfitUI:Toggle()

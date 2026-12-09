@@ -50,3 +50,15 @@ If a client build does not expose one of the replacement events, that replacemen
 ## Note
 
 This is intentionally automatic. Disable it with `/enh off` if you want to review each replacement manually.
+
+## Profit and sale demand
+
+At the auctioneer, use `/dv ah` for Disenchant Deals or `/enh flips` for conversions. Margin divides profit after the seller cut by gross sale proceeds. Disenchant Deals uses the Alliance 5% cut. Quick Flips uses its selected 5% Alliance or 15% Blackwater setting.
+
+Disenchant Deals values each item twice: **DE value** sells the drops as they come, and **Converted** sells them after using the essences to convert them (three lesser essences become one greater, or one greater becomes three lesser). Profit uses whichever is higher, and the converted number is green when converting pays more. Item tooltips show both values as well.
+
+Quick Flips prices every conversion in the selected category from the live auction house: **Batch cost** is the cheapest way to buy the inputs for the chosen batch, **List total** is what the outputs sell for at the lowest listing, **Margin** is after-cut profit over that total, and **Best** (profit × margin) is the default sort. Click a column to sort by it, and change Batch or Cut at the top.
+
+Demand compares the stronger-evidence purchases inferred over 24 hours with average listed units for US Normal. High means at least 0.5 purchased per unit of average supply, Medium at least 0.1, otherwise Low. For a disenchant, the score averages the material scores by drop chance. The estimate describes market turnover; your asking price, listing size and competing sellers affect your own sale.
+
+The sample comes from https://auctionhouse.tk.gg/data/ and needs at least 18 hours of flow coverage. Missing data and samples over 48 hours old show Unknown. To update, run `python refresh_demand.py` from the EnchantingHelper directory (Python with requests), then `/reload`. Reloading alone refreshes the UI only.

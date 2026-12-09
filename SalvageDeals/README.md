@@ -13,7 +13,7 @@ forever`). `/sd` opens it.
 
 ```
 +----------------------------------------------------------------------------------+
-| [icon] SALVAGE DEALS                        1,455 crafts · 288/326 priced        |
+| [icon] SALVAGE DEALS                        1,344 crafts · 288/326 priced        |
 |        craft it, break it, sell what falls out                    37 profitable    |
 +-----------+----------------------------------------------------------------------+
 | PROFESSION| [ Search item, reagent, profession ]        [Refresh] [Stop] [Scan]   |
@@ -59,8 +59,9 @@ and ranks the results, so the Green Lens of the week floats to the top by itself
 
 | Layer | Source | Why |
 |---|---|---|
-| Recipe catalogue | bundled `Data.lua` generated from the server's public crafting feed (`auctionhouse.tk.gg/api/recipes`, 2026-12-01) | It is the only source that covers **all 12 professions without owning them**, and it includes Forever's own custom recipes (2,494 recipes, 2,311 of them producing an item, 1,455 disenchantable). |
-| Recipe truth | the client's `C_TradeSkillUI.GetRecipeSchematic` | Opening any profession window re-reads every recipe in it and replaces the bundled row. A hotfix or a recipe the feed never saw wins immediately. |
+| Recipe catalogue | bundled `Data.lua` generated from **wowforever.be's client recipe dump** (`/tradeskills/forever/<profession>/recipes/`, build 1.60.1.70862) plus the server's public crafting feed (`auctionhouse.tk.gg/api/recipes`) | The site is scraped from the client itself, so it carries the **2026-12-08 crafting-cost hotfix** that changed the reagents of 191 recipes. The auction-house feed still served the pre-hotfix numbers, so it is only trusted for items now (quality, class, item level, vendor price) and for the Camping/gathering recipes the site has no page for. |
+| Recipe truth | the client's `C_TradeSkillUI.GetRecipeSchematic` | Opening any profession window re-reads every recipe in it and replaces the bundled row. A read is stamped with the client build **and** the data snapshot, so a patch or a data update invalidates yesterday's reads instead of letting their old reagent counts win. |
+| In this build? | the client's item database (`C_Item.GetItemInfoInstant`) and the bundled build stamp | 159 of the 2,494 catalogued recipes are not in this client build - Season of Discovery recipes the Forever client never took, and recipes the 2026-12-08 patch removed. They are hidden by default and never scanned. |
 | Item facts | `C_Item` first, bundled catalogue second | quality, class, item level and vendor price decide the disenchant bracket and the vendor floor. |
 | Disenchant odds | Classic/Forever bracket table in `Disenchant.lua` | The same table CraftPlan and Forever Disenchant Guide settled on after reconciling Auctionator's measured rows, Disenchant Buddy and the wiki; disputed rows are marked and surfaced in the tooltip. |
 | Real results | the addon watches your own disenchants | A cast plus a bag diff identifies the item, the `You receive loot:` line gives the exact result, and the average replaces the table for that item. Custom items with no table can be *taught*. A bracket with a fixed outcome (one shard at 100%) is never overruled by a contradicting measurement — batched loot can inflate a count, so the table wins and the tooltip says so. |
@@ -82,6 +83,30 @@ Two published-table quirks do not happen here:
 so they are never ranked - including the Enchanting-made wands. Everything else
 follows the published table, and the tooltip always says which row was used and
 why.
+
+### Crafts that are not in this build
+
+The public feed mixes several game versions together. 159 of the 2,494 recipes
+it lists are **not in the Forever client**: Season of Discovery recipes the
+server never took, and the batch of obsolete recipes the 2026-12-08 patch
+removed. Ranking them invented deals for items nobody could craft, so the
+bundled catalogue now marks every recipe as in this build or not, and the
+window hides the rest by default:
+
+* **In the game only** in the sidebar, or `/sd ingame on|off`;
+* hidden crafts are left out of the scan plan too, so "Scan prices" no longer
+  spends searches on their materials;
+* the footer says how many are hidden (`... · 100 not in this build` in the
+  salvage view, out of 159 catalogued recipes);
+* opening a profession window and seeing one of them revives it immediately -
+  the client is always the authority;
+* the client's item database is a second opinion: if the client does not know
+  the output item, the row is treated as out of build even when the bundled
+  snapshot thinks otherwise.
+
+The check is a snapshot: the two DBC sources age, and a later patch can add a
+recipe the file has never seen. The client answer (profession window) fixes
+that the moment you open it, and `tools/gen_data.py` refreshes the snapshot.
 
 ### Reading a price properly
 
@@ -175,6 +200,7 @@ auction house frame.
 | `/sd epics one\|classic` | epic iLvl 61+ disenchant count (one crystal here) |
 | `/sd rares one\|classic` | rare iLvl 56-65 (one shard here, no crystal roll) |
 | `/sd verify` | re-read the open profession window's recipes |
+| `/sd ingame on\|off` | hide (or show) crafts that are not in this client build |
 | `/sd learn on\|off` | learn from real disenchants (default on) |
 | `/sd forget [name]` | forget measured disenchant results (all, or one item) |
 | `/sd prices` | forget every stored price |
@@ -202,19 +228,29 @@ auction house frame.
 * **Thin markets are labelled, not filled in.** If the listings cannot cover the
   recipe, the cost is an estimate at the deepest price and the row is amber.
 * **The catalogue is a snapshot.** The client overrides it recipe by recipe
-  whenever a profession window is opened; `/sd verify` does it on demand.
+  whenever a profession window is opened; `/sd verify` does it on demand. A
+  recipe the snapshot marks as out of build is hidden until the client shows it.
+  Because client reads are stamped with the build that made them, a game patch
+  invalidates the whole stored set - open a profession window to rebuild it.
 
 ## Regenerating the catalogue
 
-`tools/gen_data.py` downloads the crafting feed and rewrites `Data.lua`:
+`tools/gen_data.py` scrapes wowforever.be's recipe pages, merges them with the
+auction-house feed and rewrites `Data.lua`:
 
 ```
-python tools/gen_data.py
+python tools/gen_data.py            # uses the cached pages in .build/
+python tools/gen_data.py --refresh  # re-downloads the pages and the feed
 ```
 
-The feed is a snapshot: re-run it after a content patch, then restart the game.
-Nothing else needs regenerating — the client still overrides the file recipe by
-recipe whenever a profession window is opened.
+Re-run it after a content patch: the site follows the client build, so the
+reagent lists, the removed recipes and the "not in this build" flags all move
+together. The `--refresh` flag is what you want after a hotfix. The client still
+overrides the file recipe by recipe whenever a profession window is opened, so a
+missed patch is corrected in game as soon as you look at that profession.
+
+The generator needs only the Python standard library, and the two source
+snapshots are cached in `.build/` so re-runs do not re-download.
 
 ## Tests
 
@@ -226,4 +262,4 @@ python tests/run_tests.py
 ```
 
 Requires `lupa` (`pip install lupa`). The suite loads a mock Forever client,
-then every file in the `.toc` in order, then 153 assertions.
+then every file in the `.toc` in order, then 167 assertions.

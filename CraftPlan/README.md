@@ -309,8 +309,14 @@ The window answers four separate questions:
    * Both routes use the same `AH cut` (default **5%**, set with
      `/cp cut <0-50>`). Actual proceeds depend on the posting price and whether the items sell.
 4. **How many crafts make the most profit right now?**
-   * The line above the material table says, for example,
-     `BEST BATCH: 47 crafts - Sell +12g 30s`.
+   * The recommendation above the material table is three sentences, one after
+     the other:
+
+     ```
+     You buy 47 crafts for 1g 20s
+     You sell the crafted items for 13g 50s
+     You make 12g 30s in profit
+     ```
    * The optimizer compares total expected profit for each supported craft count
      up to 999. Each extra craft pays the reagent prices at its depth in the
      listings. The disenchant route requires Enchanting.
@@ -326,43 +332,79 @@ The window answers four separate questions:
      window gives no batch recommendation.
    * It also checks your **gold**. Only the missing part of each reagent counts
      as cash. Whole-stack purchases require the full buyout, including units
-     left over after crafting. Bags and mail are already paid for. If the unconstrained best
-     batch costs more than you have, the window shows the best **affordable**
-     batch instead, marks it `(gold)` (or `(ceiling)` when a spend ceiling is
-     what stopped it), and the tooltip says what the best overall batch would
-     have been and what it would cost.
+     left over after crafting. Bags and mail are already paid for. If the
+     unconstrained best batch costs more than you have, the recommendation is
+     the best affordable batch, and the tooltip says what the best overall batch
+     would have been and what it would cost.
    * The footer shows your current gold and the sale-price assumption.
    * **Use 47** (or clicking the line) sets the plan to that craft count. If
      gold is the limiting factor, it uses the best affordable count.
-   * The best batch does not depend on the number currently typed in the plan;
-     it updates when prices are scanned or a purchase changes the books. While a
-     scan is running the line says it is updating rather than showing a stale
-     answer. A `~` means the disenchant side is still a table estimate or the
-     prices behind the answer are old.
+   * **Owned mats free** (the second tick-box) decides the best count on cash:
+     only the materials you still have to buy count, and the ones you own —
+     including active auctions — are free up to what the batch consumes. See
+     "Owned materials are free" below.
+   * The recommendation does not depend on the number currently typed in the
+     plan; it updates when prices are scanned or a purchase changes the books.
+     While a scan is running the sentences say it is updating rather than
+     showing a stale answer. The disenchant source line above the table says
+     whether that value is measured or still an estimate.
 
-The window shows **CURRENT** (for the current N) in green for a profit and red
-for a loss, with the percentage margin. Press **Scan prices** to refresh every
-reagent, the crafted item and its disenchant materials; it deliberately does not
-switch to Auctionator.
+The **CURRENT PLAN** line and the SELL / DISENCHANT lines describe the plan's
+current craft count; the three sentences are the recommendation. Press **Scan
+prices** to refresh every reagent, the crafted item and its disenchant
+materials; it deliberately does not switch to Auctionator.
 
 ### Spend ceiling
 
-Tick **Ceiling** under the best-batch line (or run `/cp ceiling 100 50`) to cap a
-batch at a gold/silver amount. The profit best is then kept under it, and a
-second line offers the **largest batch that spends the most of the ceiling**
-without going over:
+Tick **Ceiling** (or run `/cp ceiling 1 58`) to cap the spend at a gold/silver
+amount. There are two rows, both optional and both **cash** limits:
+
+- **Per craft** caps each craft's share of the checkout (the average when a
+  whole-stack buyout is shared across the batch).
+- **Total cap** caps the whole batch's checkout.
+
+`0` means no cap on that row. The recommendation above the table then becomes
+the **largest batch that satisfies both caps**, still limited by your gold and
+the listings:
 
 ```
-SPEND CEILING 100g 0s: 120 crafts - Sell +9g 10s  (uses 98g 50s)
+You buy 78 crafts for 94g 59s
+You sell the disenchant materials for 125g 55s
+You make 30g 96s in profit
 ```
 
-Click that line to use it. The batch it names can earn less than the profit best
-— the window says so in red when it would lose money — but it never costs more
-than the ceiling. The best-batch label says `(ceiling)` when the cap, rather than
-supply, is what stopped it, and the tooltip still shows what the unconstrained
-batch would have been. The ceiling is a **cash** limit: it counts the missing
-materials' checkout, including whole-stack buyouts, and never charges for
-materials already in your bags. `/cp ceiling off` clears it.
+Neither cap charges for materials already in your bags: per-craft 1g 58s with
+the total at 0 lets a large batch of cheap-to-restock crafts through, while a
+total of 50g stops the batch at 50g even if each craft is cheap. Click the
+sentences to use that count. `/cp ceiling total 50` changes only the total row,
+`/cp ceiling per 1 58` changes only the per-craft row, and `/cp ceiling off`
+clears both.
+
+### Owned materials are free
+
+Tick **Owned mats free** (next to the ceiling) to decide the best batch on
+**cash** instead of replacement value. Reagents you already own are free up to
+the amount the batch consumes — extra stock you happen to hold is simply not part
+of the sum — and only the shortfall you must buy is charged:
+
+```
+You buy 120 crafts for 0c
+You sell the crafted items for 18g 40s
+You make 18g 40s in profit
+```
+
+That can turn a batch that looks unprofitable at market prices into the right one
+to make. It works with the ceiling: the ceiling batch is chosen and priced the
+same way, so its "you buy ... for" is the real checkout. **Owned** means the bags,
+the bank when the plan counts it, the mailbox (even when **Check mail** is off)
+and your own active auctions. The auction part is the snapshot from the last
+visit to the Auction house's Auctions tab; listings that sold or expired are not
+stock any more, so they do not count.
+
+The switch applies to the whole window: the three sentences and the
+**CURRENT PLAN** spend are cash, while the materials figure beside the spend is
+still the full replacement value.
+
 
 
 
@@ -726,7 +768,9 @@ World of Warcraft\_forever_\Interface\AddOns\CraftPlan\
 | `/cp session` | the auction house visit: spent, returning, and previous visits |
 | `/cp session history` | open the visit window on the History tab |
 | `/cp session clear` | forget the filed visits (the visit in progress stays) |
-| `/cp ceiling 100 50` | cap the profit batch at 100g 50s (`off` clears it) |
+| `/cp ceiling 1 58` | cap the spend per craft at 1g 58s (both rows optional) |
+| `/cp ceiling total 50` | cap the whole batch at 50g |
+| `/cp ceiling off` | clear both ceilings |
 | `/cp cut 5` | auction house cut used by the profit estimate |
 | `/cp mail` | open the mailbox batch window |
 | `/cp de` | disenchant window for the crafted item |
@@ -748,7 +792,9 @@ covers it or eats clicks meant for it.
 * **Recipe data** — `C_TradeSkillUI.GetRecipeSchematic(recipeID, false)`:
   `reagentSlotSchematics[i].quantityRequired` is per craft, `slot.reagents` lists
   interchangeable items, and `C_TradeSkillUI.GetRecipeNumItemsProduced` gives the
-  yield per craft.
+  yield per craft. Saved schematics are stamped with the client build
+  (`GetBuildInfo`), so a patch that changes a recipe's materials invalidates the
+  old copy instead of billing it; the live schematic always wins.
 * **Selection** follows the recipe displayed in the profession crafting form.
   CraftPlan remembers it when you close the profession window. Use `/cp pin`
   to lock a recipe and `/cp unpin` to follow the form again.
@@ -831,11 +877,18 @@ children, the AH state (`open=`, `quote=`, `waiting=`) and the computed bill.
   average: real yields are random, and a table estimate is replaced by measured
   casts as soon as CraftPlan has watched one. The disenchant route also needs an
   enchanter; the window warns if the current character has no Enchanting.
-* **Spend ceiling** is a cash cap on the batch: it compares the missing
-  materials' checkout (whole-stack buyouts included), not the replacement value
-  of materials you already hold. The batch it suggests uses the most of the
-  ceiling and may still lose money on the sale; the profit best is always shown
-  separately, and both stay under the ceiling while it is on.
+* **Spend ceiling** has a **per-craft** row and a **total** row, both in cash:
+  they compare each craft's / the batch's missing-materials checkout
+  (whole-stack buyouts included), not the replacement value of materials you
+  already hold. While a cap is on, the recommendation is the largest batch that
+  satisfies both; it may still lose money on the sale, and the tooltip says what
+  the most profitable batch would be. Your gold caps the batch either way.
+* **Owned materials free** switches the whole Profit window to cash: the three
+  sentences, the CURRENT PLAN spend and the ceiling charge only the shortfall,
+  with bags, bank (when enabled), mailbox and the last owned-auction snapshot as
+  stock. Reopen the Auctions tab to refresh that snapshot; sold and expired
+  listings are not counted. The materials figure still shows the full
+  replacement value beside the cash spend.
 * **Session spend** is cash spent at the auction house, so it counts only what
   was actually charged: materials already in your bags are not in it, and a
   purchase that could not be priced shows `?` instead of being guessed at. It is

@@ -26,8 +26,10 @@ local defaults = {
     ahCut = 5,         -- auction house cut percent used by the profit estimate
     marketTimingOpen = true,  -- show the "when to buy" block in the Market window
     marketTimingTab = nil,    -- last timing chart viewed (hours, days or trend)
-    ceilingOn = false,        -- cap the profit batch at a spend ceiling
-    ceilingCopper = 0,        -- the ceiling itself, in copper
+    ceilingOn = false,        -- cap the spend per craft
+    ceilingCopper = 0,        -- the per-craft ceiling itself, in copper
+    ceilingTotalCopper = 0,   -- optional cap on the whole batch, in copper
+    ownedFree = false,        -- count owned reagents as free in the best batch
 }
 
 local function CopyDefaults(source, target)
@@ -75,6 +77,20 @@ function ns:CharState()
         db.charState[key] = state
     end
     return state
+end
+
+--- The running client's build number, e.g. "71346".
+--- Recipe schematics saved by another build are not trusted: a patch can
+--- change a recipe's reagents (the December 8 2026 hotfix changed 191), and a
+--- schematic read before it would quietly bill the old materials.
+function ns:ClientBuild()
+    local build
+    if type(_G.GetBuildInfo) == "function" then
+        local ok, _, value = pcall(_G.GetBuildInfo)
+        if ok then build = value end
+    end
+    if build == nil then build = _G.TOC_VERSION end
+    return build and tostring(build) or nil
 end
 
 --- Remember the last plan so the windows still know it after a reload, when
@@ -1129,7 +1145,7 @@ local function PrintHelp()
     ns:Print("|cffffd100/cp marketclear|r - forget the learned normal prices")
     ns:Print("|cffffd100/cp profit|r - open the sell/disenchant profit breakdown")
     ns:Print("|cffffd100/cp session|r - this auction house visit: spent, returning, and previous visits")
-    ns:Print("|cffffd100/cp ceiling <gold> [silver]|r - cap the profit batch, or 'off'")
+    ns:Print("|cffffd100/cp ceiling [per|total] <gold> [silver]|r - cap one craft or the whole batch")
     ns:Print("|cffffd100/cp cut <percent>|r - auction house cut used by the profit estimate (default 5)")
     ns:Print("|cffffd100/cp mail|r - open the mailbox batch window")
     ns:Print("|cffffd100/cp de|r - disenchant window for the crafted item")
@@ -1219,26 +1235,47 @@ local function HandleCommand(input)
     elseif command == "ceiling" then
         local value = (rest or ""):lower()
         local db = ns:DB()
+        local function Parse(text)
+            local gold, silver = (text or ""):match("^(%d+)%s*(%d*)")
+            if not gold then return nil end
+            return tonumber(gold) * 10000 + math.min(99, tonumber(silver) or 0) * 100
+        end
         if value == "off" or value == "0" or value == "none" then
             db.ceilingOn = false
             db.ceilingCopper = 0
-            ns:Print("Spend ceiling off.")
+            db.ceilingTotalCopper = 0
+            ns:Print("Spend ceilings off.")
             ns:RequestRefresh()
         else
-            local gold, silver = value:match("^(%d+)%s*(%d*)")
-            if gold then
-                local copper = tonumber(gold) * 10000
-                    + math.min(99, tonumber(silver) or 0) * 100
-                db.ceilingCopper = copper
-                db.ceilingOn = copper > 0
-                ns:Print(("Spend ceiling: %s%s."):format(ns.Market:Money(copper),
-                    db.ceilingOn and "" or " (off)"))
+            local target, body = "craft", value
+            local word, tail = value:match("^(%a+)%s*(.*)$")
+            if word == "total" then
+                target, body = "total", tail
+            elseif word == "craft" or word == "per" or word == "each" then
+                target, body = "craft", tail
+            end
+            local copper = Parse(body)
+            if copper then
+                if target == "total" then
+                    db.ceilingTotalCopper = copper
+                else
+                    db.ceilingCopper = copper
+                end
+                db.ceilingOn = (tonumber(db.ceilingCopper) or 0) > 0
+                    or (tonumber(db.ceilingTotalCopper) or 0) > 0
+                ns:Print(("Spend ceiling %s: %s%s."):format(
+                    target == "total" and "for the batch" or "per craft",
+                    ns.Market:Money(copper), db.ceilingOn and "" or " (off)"))
                 ns:RequestRefresh()
-            elseif db.ceilingOn and (tonumber(db.ceilingCopper) or 0) > 0 then
-                ns:Print(("Spend ceiling: %s. Use /cp ceiling <gold> [silver] or /cp ceiling off."):format(
-                    ns.Market:Money(db.ceilingCopper)))
             else
-                ns:Print("Spend ceiling off. Use /cp ceiling <gold> [silver] or /cp ceiling off.")
+                local per = tonumber(db.ceilingCopper) or 0
+                local total = tonumber(db.ceilingTotalCopper) or 0
+                if db.ceilingOn and (per > 0 or total > 0) then
+                    ns:Print(("Spend ceiling: %s per craft, %s total."):format(
+                        ns.Market:Money(per), ns.Market:Money(total)))
+                else
+                    ns:Print("Spend ceilings off. Use /cp ceiling [per|total] <gold> [silver] or /cp ceiling off.")
+                end
             end
         end
     elseif command == "cut" then
@@ -1273,6 +1310,8 @@ local function HandleCommand(input)
         db.marketTimingTab = nil
         db.ceilingOn = false
         db.ceilingCopper = 0
+        db.ceilingTotalCopper = 0
+        db.ownedFree = false
         if ns.Bill then ns.Bill:Clear() end
         ns:Print("Settings reset.")
         ns:RequestRefresh()

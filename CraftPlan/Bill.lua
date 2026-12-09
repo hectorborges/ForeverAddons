@@ -39,6 +39,10 @@ function Bill:Fetch(recipeID)
     local state = ns.CharState and ns:CharState()
     local saved = state and state.schematic
     if type(saved) ~= "table" or saved.recipeID ~= recipeID or type(saved.slots) ~= "table" then saved = nil end
+    -- A schematic saved by another client build may carry the old reagents.
+    -- Drop it rather than bill the patch's new recipe with yesterday's materials.
+    local build = ns.ClientBuild and ns:ClientBuild()
+    if saved and build and saved.build ~= build then saved = nil end
     if not (C_TradeSkillUI and C_TradeSkillUI.GetRecipeSchematic) then
         return saved
     end
@@ -110,14 +114,20 @@ function Bill:Fetch(recipeID)
     -- Only the current character's selected recipe is needed away from the
     -- profession window. Counts and mail attachments are read again by Build.
     if state and ns:SelectedRecipeID() == recipeID then
+        record.build = ns.ClientBuild and ns:ClientBuild()
         state.schematic = record
     end
     return record
 end
 
 --- Builds the multiplied bill for `crafts` crafts of `recipeID`.
+-- `countOwned` counts everything the player already owns for the "owned
+-- materials are free" option: bags, the bank when it is enabled, the mailbox
+-- (even if the panel's "Check mail" box is off) and the player's own active
+-- auctions.  A sold or expired auction is not stock any more, so it is not
+-- counted.
 -- @return nil when the recipe is unknown / not loaded, else a bill table.
-function Bill:Build(recipeID, crafts)
+function Bill:Build(recipeID, crafts, countOwned)
     local record = self:Fetch(recipeID)
     if not record then return nil end
 
@@ -125,7 +135,7 @@ function Bill:Build(recipeID, crafts)
     local includeBank = ns:IncludeBank()
     -- The "Check mail" box in the panel: off means the bags are the only source
     -- of truth, and the mailbox is not even asked for a count.
-    local checkMail = (ns.CheckMail == nil) or ns:CheckMail()
+    local checkMail = countOwned or (ns.CheckMail == nil) or ns:CheckMail()
 
     local entries, byItem, byCurrency = {}, {}, {}
     for _, slot in ipairs(record.slots) do
@@ -222,6 +232,24 @@ function Bill:Build(recipeID, crafts)
 
         entry.effective = entry.have + entry.inMail
         entry.missing = math.max(0, entry.quantity - entry.effective)
+
+        -- The "owned materials are free" option also counts the player's own
+        -- auctions: the stock is theirs, even though it is not in the bags yet.
+        if countOwned then
+            local listed = 0
+            if ns.Proceeds and ns.Proceeds.ListedQuantity then
+                for _, itemID in ipairs(alternatives) do
+                    listed = listed + (ns.Proceeds:ListedQuantity(itemID) or 0)
+                end
+            end
+            entry.listed = listed
+            entry.owned = entry.effective + listed
+            -- For this bill the auction stock covers the requirement too, so the
+            -- shortfall (and therefore the cash) reflects it.
+            entry.effective = entry.owned
+            entry.missing = math.max(0, entry.quantity - entry.effective)
+        end
+
         if entry.missing > 0 then
             missingCount = missingCount + 1
         end

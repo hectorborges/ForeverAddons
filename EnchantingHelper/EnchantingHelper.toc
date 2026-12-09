@@ -7,5 +7,7 @@
 ## AllowLoadGameType: forever
 ## IconTexture: Interface\Icons\Trade_Enchanting
 
+DemandData.lua
+Demand.lua
 EnchantingHelper.lua
 

@@ -90,7 +90,10 @@ local function SaleValue(itemID, quantity)
     return { total = unit * quantity, unit = unit, age = ns.Price:Age(itemID) }
 end
 
-function Profit:Analyze(bill)
+--- Both routes for this bill.  `useOwned` prices them as cash: the reagents
+--- already owned are free and only the checkout counts, so CURRENT and the
+--- best batch answer the same question.
+function Profit:Analyze(bill, useOwned)
     local result = {
         available = false,
         crafts = 0,
@@ -146,15 +149,22 @@ function Profit:Analyze(bill)
     result.cashCostComplete = cashMissing == 0 and not result.cashPartial
     result.costKnown = result.fullCostComplete
 
+    -- Which cost answers the question this window is asking.  "Owned free" is
+    -- cash: the shortfall checkout, with everything already owned costing zero.
+    local owned = useOwned and true or false
+    local basisCost = owned and result.cashCost or result.fullCost
+    local basisComplete = owned and result.cashCostComplete or result.fullCostComplete
+    result.costBasis = owned and "cash" or "full"
+
     -- Selling the crafted item ------------------------------------------------
     local sell = SaleValue(result.outputItemID, result.outputCount)
     if sell then
         result.sell = sell
         result.sellGross = sell.total
         result.sellNet = sell.total * (1 - result.cut)
-        if result.fullCostComplete then
-            result.sellProfit = result.sellNet - result.fullCost
-            result.sellMargin = result.fullCost > 0 and (result.sellProfit / result.fullCost) or nil
+        if basisComplete then
+            result.sellProfit = result.sellNet - basisCost
+            result.sellMargin = basisCost > 0 and (result.sellProfit / basisCost) or nil
         end
         if sell.age and (not oldest or sell.age > oldest) then oldest = sell.age end
     end
@@ -201,9 +211,9 @@ function Profit:Analyze(bill)
         result.deGross = gross
         result.deMissing = missing
         result.deNet = gross * (1 - result.cut)
-        if result.fullCostComplete and missing == 0 then
-            result.deProfit = result.deNet - result.fullCost
-            result.deMargin = result.fullCost > 0 and (result.deProfit / result.fullCost) or nil
+        if basisComplete and missing == 0 then
+            result.deProfit = result.deNet - basisCost
+            result.deMargin = basisCost > 0 and (result.deProfit / basisCost) or nil
         end
     else
         result.deReason = reason or "no disenchant data"
@@ -309,12 +319,21 @@ end
 --- one craft is also the better route at each quantity. Reagent costs and the
 --- cash needed to buy whole stacks can change at every quantity.
 ---
---- A ceiling (copper) makes it a budget question: the profit best stays within
---- it, and the largest batch that fits is returned as `spend`, so the window can
---- offer "use as much of the ceiling as possible" next to the profit best.
-function Profit:BestCrafts(bill, maxCrafts, ceiling)
+--- A ceiling (copper) makes it a budget question.  `ceiling` caps the spend on
+--- one craft; `totalCeiling` caps the whole batch.  Both are cash caps.  The
+--- largest batch that fits is returned as `spend`, so the window can offer "use
+--- as much of the ceiling as possible" next to the profit best.
+---
+--- `useOwned` prices the batch as cash: what the player already owns (bags,
+--- bank, mailbox and active auctions) is free up to the amount the batch
+--- consumes, and only the shortfall is charged.  The excess stock never enters
+--- the sum either way.
+function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
     if type(bill) ~= "table" or not bill.recipeID then return nil, "no recipe" end
-    local unitBill = ns.Bill:Build(bill.recipeID, 1)
+    local ownFree = useOwned and true or false
+    -- The owned-free option counts bags, mail, bank and the player's own active
+    -- auctions, so the unit bill is built with everything the player has.
+    local unitBill = ns.Bill:Build(bill.recipeID, 1, ownFree)
     if not unitBill then return nil, "no recipe data" end
     if not unitBill.outputItemID or (unitBill.outputCount or 0) <= 0 then
         return nil, "no crafted output"
@@ -330,6 +349,8 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling)
 
     local ceilingValue = tonumber(ceiling) or 0
     if ceilingValue < 0 then ceilingValue = 0 end
+    local totalCeilingValue = tonumber(totalCeiling) or 0
+    if totalCeilingValue < 0 then totalCeilingValue = 0 end
 
     local panelCap = math.max(1, math.min(999, math.floor(tonumber(maxCrafts) or 999)))
     local materials, materialCap, marketCap = {}, nil, nil
@@ -340,7 +361,8 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling)
         tostring(panelCap), tostring(one.gold), tostring(one.cut),
         one.bestRoute, tostring(one.sellNet), tostring(one.deNet),
         tostring(estimate and estimate.source), tostring(estimate and estimate.samples),
-        tostring(ceilingValue) }
+        tostring(ceilingValue), tostring(totalCeilingValue),
+        ownFree and "owned" or "full" }
     for _, entry in ipairs(unitBill.entries) do
         local per = tonumber(entry.quantity) or 0
         if entry.itemID and per > 0 then
@@ -349,6 +371,7 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling)
                 return nil, "missing reagent prices"
             end
             local held = entry.effective or entry.have or 0
+            if ownFree and entry.owned then held = entry.owned end
             local depth = ns.Market:Depth(book.levels)
             local cap = math.floor((depth + held) / per)
             local listed = math.floor(depth / per)
@@ -375,31 +398,62 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling)
     end
 
     local gold = one.gold or math.huge
-    local budgetIsCeiling = ceilingValue > 0 and ceilingValue < gold
-    local budget = budgetIsCeiling and ceilingValue or gold
+    local perCraftCeiling = ceilingValue > 0 and ceilingValue or nil
+    local totalCeilingCap = totalCeilingValue > 0 and totalCeilingValue or nil
 
     local best, unrestricted, affordableCap, firstCashCost, spend
     local route = one.bestRoute
     local perCraftNet = route == "sell" and one.sellNet or one.deNet
 
-    local function Result(crafts, full, cash, partial)
-        local profit = perCraftNet * crafts - full
+    local function Result(crafts, full, cash, partial, budget)
+        -- "Owned free" profits the batch as cash: only the checkout counts, and
+        -- the reagents already owned (including auctions) are free.
+        local cost = ownFree and cash or full
+        local profit = perCraftNet * crafts - cost
         return {
             crafts = crafts, route = route, profit = profit,
             fullCost = full, cashCost = cash, materialPartial = partial,
             outputCount = unitBill.outputCount * crafts,
-            margin = full > 0 and profit / full or nil,
+            margin = cost > 0 and profit / cost or nil,
             sellNet = one.sellNet and one.sellNet * crafts,
             deNet = one.deNet and one.deNet * crafts,
-            sellProfit = one.sellProfit and one.sellNet * crafts - full,
-            deProfit = one.deProfit and one.deNet * crafts - full,
+            sellProfit = one.sellProfit and one.sellNet * crafts - cost,
+            deProfit = one.deProfit and one.deNet * crafts - cost,
             cut = one.cut, gold = one.gold, budget = budget,
+            costBasis = ownFree and "cash" or "full",
             deSource = estimate and estimate.source,
             deSamples = estimate and estimate.samples,
             panelCap = panelCap, materialCap = materialCap, marketCap = marketCap,
             maxCrafts = limit, oldestAge = one.oldestAge, stale = one.stale,
             scanCapped = scanCapped,
         }
+    end
+
+    local function BudgetFor(crafts)
+        local budget = gold
+        if totalCeilingCap and totalCeilingCap < budget then
+            budget = totalCeilingCap
+        end
+        if perCraftCeiling then
+            local cap = crafts * perCraftCeiling
+            if cap < budget then budget = cap end
+        end
+        return budget
+    end
+
+    local function BudgetReason()
+        local needs = ns.Market:Money(firstCashCost)
+        local limits = {}
+        if perCraftCeiling and firstCashCost > perCraftCeiling then
+            limits[#limits + 1] = "per-craft ceiling"
+        end
+        if totalCeilingCap and firstCashCost > totalCeilingCap then
+            limits[#limits + 1] = "total ceiling"
+        end
+        if firstCashCost > gold then limits[#limits + 1] = "gold" end
+        if #limits == 0 then limits[1] = "budget" end
+        return ("not enough %s for one craft (needs %s)"):format(
+            table.concat(limits, " or "), needs)
     end
 
     for crafts = 1, limit do
@@ -419,53 +473,56 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling)
             end
         end
         if crafts == 1 then firstCashCost = cash end
+        local budget = BudgetFor(crafts)
         if cash <= budget then
             -- Cash never falls as the batch grows, so the last batch that fits
             -- is the one that uses the most of the ceiling.
             affordableCap = crafts
-            spend = Result(crafts, full, cash, partial)
+            spend = Result(crafts, full, cash, partial, budget)
         end
 
-        local profit = perCraftNet * crafts - full
+        local cost = ownFree and cash or full
+        local profit = perCraftNet * crafts - cost
         -- Keep the smaller batch on ties, and prefer keeping the materials
         -- when none of the affordable batches has a positive return.
         if profit > 0 and (not unrestricted or profit > unrestricted.profit + 0.000001) then
-            unrestricted = Result(crafts, full, cash, partial)
+            unrestricted = Result(crafts, full, cash, partial, budget)
             if cash <= budget then best = unrestricted end
         end
+    end
+
+    local function CappedBy(result)
+        if not result.budget or result.budget >= gold then return "gold" end
+        if totalCeilingCap and result.budget == totalCeilingCap then
+            return "total"
+        end
+        if perCraftCeiling and result.budget == result.crafts * perCraftCeiling then
+            return "craft"
+        end
+        return "ceiling"
     end
 
     local reason
     if best then
         best.affordableCap = affordableCap
-        best.cappedBy = budgetIsCeiling and "ceiling" or "gold"
+        best.cappedBy = CappedBy(best)
         best.limitedByBudget = affordableCap ~= nil and best.crafts >= affordableCap
         if best ~= unrestricted then best.unrestricted = unrestricted end
     elseif affordableCap then
         reason = "no profitable affordable batch"
-    elseif budgetIsCeiling then
-        reason = ("ceiling below the cost of one craft (needs %s)"):format(
-            ns.Market:Money(firstCashCost))
     else
-        reason = ("not enough gold for one craft (need %s)"):format(
-            ns.Market:Money(firstCashCost))
+        reason = BudgetReason()
     end
 
     if spend then
         spend.affordableCap = affordableCap
-        spend.cappedBy = budgetIsCeiling and "ceiling" or "gold"
+        spend.cappedBy = CappedBy(spend)
         spend.limitedByBudget = true
     end
 
     local spendReason
     if not spend then
-        if budgetIsCeiling then
-            spendReason = ("ceiling below the cost of one craft (needs %s)"):format(
-                ns.Market:Money(firstCashCost))
-        else
-            spendReason = ("not enough gold for one craft (need %s)"):format(
-                ns.Market:Money(firstCashCost))
-        end
+        spendReason = BudgetReason()
     end
 
     bestCache = { key = key, best = best, reason = reason, spend = spend,

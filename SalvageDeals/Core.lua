@@ -10,7 +10,7 @@ local ADDON, ns = ...
 ns = ns or {}
 
 ns.name = ADDON
-ns.version = "1.0.0"
+ns.version = "1.1.0"
 ns.prefix = "|cffd8b25cSalvage Deals|r"
 
 -- Auction house cut on a sale.  Deposits are ignored everywhere: they are
@@ -31,6 +31,10 @@ local DEFAULTS = {
         -- Only show crafts whose return on the material cost is at least this.
         minMargin = 0.10,
         knownOnly = false,
+        -- Only rank recipes that exist in this client build.  Season of
+        -- Discovery leftovers and recipes a patch removed are still in the
+        -- bundled catalogue, but they cannot be crafted, so they are not deals.
+        inGameOnly = true,
         hideThin = false,
         search = "",
         -- Copper. 100 = one silver: copper-level "profits" are noise, not deals.
@@ -318,6 +322,27 @@ function ns:MarketKey()
     return ("%s:%s"):format(tostring(realm), tostring(faction))
 end
 
+--- The running client's build number, e.g. "71346".
+function ns:ClientBuild()
+    local build
+    if type(_G.GetBuildInfo) == "function" then
+        local ok, _, value = pcall(_G.GetBuildInfo)
+        if ok then build = value end
+    end
+    if build == nil then build = _G.TOC_VERSION end
+    return build and tostring(build) or nil
+end
+
+--- What a saved recipe read is trusted against: the client build *and* the
+--- bundled data stamp.  A patch changes the build; a data-only update changes
+--- the stamp; either way yesterday's reagent counts must not win.
+function ns:RecipeStamp()
+    local build = self:ClientBuild()
+    local data = self.Data and self.Data.stamp
+    if not build and not data then return nil end
+    return ("%s|%s"):format(tostring(build or "?"), tostring(data or "?"))
+end
+
 --- Put every setting back to its default, keeping prices and learned data.
 function ns:ResetSettings()
     local settings = self:Settings()
@@ -325,6 +350,9 @@ function ns:ResetSettings()
     self.CopyDefaults(DEFAULTS.settings, fresh)
     for key in pairs(settings) do settings[key] = nil end
     for key, value in pairs(fresh) do settings[key] = value end
+    -- The scan plan depends on the in-the-game filter, so rebuild it with the
+    -- restored defaults.
+    if self.Catalog then self.Catalog:Build() end
     self.Events:Fire(self.EVENT.SETTINGS, "reset")
     self:QueueRebuild(0)
 end
@@ -334,6 +362,9 @@ function ns:SetSetting(key, value)
     local settings = self:Settings()
     if settings[key] == value then return end
     settings[key] = value
+    -- The scan list is drawn from the catalogue, so changing which recipes count
+    -- rebuilds it before the model reads the new rows.
+    if key == "inGameOnly" and self.Catalog then self.Catalog:Build() end
     self.Events:Fire(self.EVENT.SETTINGS, key, value)
     self:QueueRebuild()
 end
@@ -372,6 +403,18 @@ function ns:Item(itemID)
 
     -- The client wins wherever it answers.
     local C_ItemAPI = _G.C_Item
+
+    -- Does this client build know the item at all?  GetItemInfoInstant answers
+    -- straight from the client's item database without waiting for the item to
+    -- be cached, which is what separates "not in this build" (Season of
+    -- Discovery recipes the server never took, a recipe a patch removed) from an
+    -- item that simply has not been requested yet.
+    local instant = C_ItemAPI and C_ItemAPI.GetItemInfoInstant
+    if type(instant) == "function" then
+        local ok, known = pcall(instant, itemID)
+        if ok then record.clientKnown = known ~= nil end
+    end
+
     local info
     if C_ItemAPI and type(C_ItemAPI.GetItemInfo) == "function" then
         info = ns.Pack(C_ItemAPI.GetItemInfo, itemID)

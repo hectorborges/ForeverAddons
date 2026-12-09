@@ -20,6 +20,8 @@ function IsShiftKeyDown() return false end
 function GetCursorPosition() return 0, 0 end
 function PlaySound() end
 function hooksecurefunc() end
+-- The build string saved client recipe reads are stamped with.
+function GetBuildInfo() return "1.60.1", "71346", "Dec 9 2026", 16001 end
 
 local printed = {}
 function print(...)

@@ -70,6 +70,9 @@ local function FromData(recipeID, entry)
         reagents = reagents,
         source = "data",
         learned = nil,
+        -- 0 means the recipe is not in this client build (a Season of Discovery
+        -- recipe the server never took, or one a patch removed).
+        available = entry[6] ~= 0,
     }
 end
 
@@ -106,6 +109,9 @@ local function FromClient(recipeID, entry)
         source = "client",
         learned = entry.learned,
         verifiedAt = entry.at,
+        -- The client just showed us the recipe, so it is in this build, whatever
+        -- the bundled catalogue thought.
+        available = true,
     }
 end
 
@@ -126,6 +132,9 @@ local function SerializeForDB(record)
         r = reagents,
         learned = record.learned,
         at = time(),
+        -- The client build and data stamp that answered: a read from before a
+        -- patch must not outlive the patch when a recipe's reagents changed.
+        build = ns:RecipeStamp(),
     }
 end
 
@@ -138,6 +147,27 @@ function Catalog:Build()
     built = true
 
     local client = ns:ClientRecipes()
+    local build = ns:RecipeStamp()
+    local settings = ns:Settings()
+
+    -- A client read answers for one build (and one data snapshot).  After a
+    -- patch the recipes it stored may carry the old reagents (the December 8
+    -- 2026 hotfix changed 191 of them), so everything from another stamp - or
+    -- from before stamps were recorded at all - is dropped and re-read the next
+    -- time a profession window is opened.
+    if build then
+        local stale = 0
+        for recipeID, entry in pairs(client) do
+            if type(entry) ~= "table" or entry.build ~= build then
+                client[recipeID] = nil
+                stale = stale + 1
+            end
+        end
+        if stale > 0 then
+            ns:Print(("dropped %d recipe%s read before the current client/data version - reopen a profession window to re-read them.")
+                :format(stale, stale == 1 and "" or "s"))
+        end
+    end
 
     -- Bundled recipes first, with client-verified rows winning.
     for recipeID, entry in pairs(ns.Data.recipes) do
@@ -172,10 +202,15 @@ function Catalog:Build()
     end)
 
     -- How many disenchantable recipes need each reagent: the pricing order.
+    -- Recipes that are not in this build are left out while the "in the game
+    -- only" filter is on, so a scan never spends searches on their materials.
+    local priceUnavailable = settings.inGameOnly == false
     for _, record in ipairs(ordered) do
         local item = ns:Item(record.itemID)
+        local counts = priceUnavailable
+            or (record.available ~= false and (not item or item.clientKnown ~= false))
         -- Vendor flips need their reagents priced as much as salvage does.
-        if item and (ns.IsDisenchantable(item) or (item.vendorSell or 0) > 0) then
+        if counts and item and (ns.IsDisenchantable(item) or (item.vendorSell or 0) > 0) then
             for _, slot in ipairs(record.reagents) do
                 for _, id in ipairs(slot.ids) do
                     reagentUse[id] = (reagentUse[id] or 0) + 1

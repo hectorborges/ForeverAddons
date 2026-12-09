@@ -75,7 +75,13 @@ local function RowFor(record, depth, priceOf, cut, view)
         category = record.category,
         flags = {},
         reagentLines = {},
+        -- Is this craft real in this client build?  The bundled catalogue knows
+        -- which recipes the build has; the client's item database is the second
+        -- opinion, in case the catalogue is older than the running client.
+        available = record.available ~= false,
+        clientKnown = item.clientKnown,
     }
+    row.inGame = row.available and item.clientKnown ~= false
 
     local deEligible = ns.IsDisenchantable(item)
     local vendorValue = (item.vendorSell or 0) * (record.made or 1)
@@ -273,6 +279,8 @@ end
 
 local function PassesFilter(row, settings)
     if not row.viewEligible then return false end
+    -- A craft the client cannot make is not a deal, whatever it would be worth.
+    if settings.inGameOnly ~= false and row.inGame == false then return false end
     if settings.profession ~= "" and row.profession ~= settings.profession then return false end
     if (settings.quality or 0) > 0 and row.quality ~= settings.quality then return false end
     if settings.knownOnly and row.recipe.learned ~= true then return false end
@@ -300,6 +308,10 @@ local function PassesFilter(row, settings)
     return true
 end
 
+-- Exposed for the offline tests: the filter is the one place that decides what
+-- "not in this build" means, so it is worth exercising directly.
+Model.PassesFilter = PassesFilter
+
 function Model:Rebuild()
     local settings = ns:Settings()
     local view = (settings.view == "vendor") and "vendor" or "salvage"
@@ -309,7 +321,7 @@ function Model:Rebuild()
 
     local rows, visible, allRows, byRecipe = {}, {}, {}, {}
     local priced, unknownDE, noPrice = 0, 0, 0
-    local profitable, capital = 0, 0
+    local profitable, capital, notInGame = 0, 0, 0
 
     for _, record in ipairs(ns.Catalog:Records()) do
         local ok, row = pcall(RowFor, record, depth, priceOf, cut, view)
@@ -320,6 +332,7 @@ function Model:Rebuild()
 
             if row.viewEligible then
                 rows[#rows + 1] = row
+                if row.inGame == false then notInGame = notInGame + 1 end
                 if row.flags.noDE and view ~= "vendor" then unknownDE = unknownDE + 1 end
                 if row.flags.unpriced then noPrice = noPrice + 1 else priced = priced + 1 end
                 if row.profit and row.profit > 0 then profitable = profitable + 1 end
@@ -351,6 +364,7 @@ function Model:Rebuild()
         unpriced = noPrice,
         unknownDE = unknownDE,
         profitable = profitable,
+        notInGame = notInGame,
         capital = capital,
     }
 
@@ -364,11 +378,12 @@ end
 
 --- Every row that can be disenchanted, whichever view is active.  Undercut
 --- Lab's material valuation is about salvage crafts, so it must not start
---- reading vendor profits when the other tab is open.
+--- reading vendor profits when the other tab is open - and it must not value a
+--- material against a craft this build cannot make.
 function Model:DeRows()
     local rows = {}
     for _, row in ipairs(self.allRows or {}) do
-        if row.deEligible then rows[#rows + 1] = row end
+        if row.deEligible and row.inGame ~= false then rows[#rows + 1] = row end
     end
     return rows
 end

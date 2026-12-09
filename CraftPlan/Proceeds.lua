@@ -214,6 +214,24 @@ local function replaceReturned(receipt, candidates, cut)
     return ambiguous
 end
 
+--- Units of `itemID` the player still has up for auction.
+-- A listing that sold (or expired) is no longer stock the player can use: the
+-- gold, or the returned item, is what comes back instead.  This is a snapshot
+-- from the last visit to the auction house's Auctions tab.
+function Proceeds:ListedQuantity(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return 0 end
+    local snapshot = ns:CharState().ownedProceeds
+    local now, total = time(), 0
+    for _, row in pairs((snapshot and snapshot.rows) or {}) do
+        if row.itemID == itemID and not row.sold and not removed[row.auctionID]
+            and not (row.expires and now >= row.expires) then
+            total = total + (tonumber(row.quantity) or 0)
+        end
+    end
+    return total
+end
+
 function Proceeds:Estimate(itemIDs, cut)
     local now = time()
     local snapshot = ns:CharState().ownedProceeds or {}

@@ -3,7 +3,7 @@
 ## Title: CraftPlan
 ## Notes: Multiply a recipe: see every reagent for N crafts, understand what drives the price, find the best time to buy, compare selling with disenchanting, find the best affordable craft count, and see what each auction house visit cost against what it returns. Type /cp.
 ## Author: hecto
-## Version: 1.21.0
+## Version: 1.23.0
 ## SavedVariables: CraftPlanDB
 ## SavedVariablesPerCharacter: CraftPlanDBChar
 ## OptionalDeps: Auctionator

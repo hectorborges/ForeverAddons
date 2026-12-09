@@ -195,6 +195,18 @@ eq(get().ready, 950, "full lot invoiced once")
 cleared, mail = mail, {}
 loadAddon()
 eq(get().ready + get().pending + get().active, 0, "all three collected once across reload")
+
+-- The "owned materials are free" option counts only stock still up for auction.
+state.ownedProceeds = { rows = {
+    a = { auctionID = 101, itemID = 1, quantity = 7, sold = false },
+    b = { auctionID = 102, itemID = 1, quantity = 3, sold = true },
+    c = { auctionID = 103, itemID = 1, quantity = 4, sold = false, expires = now - 1 },
+    d = { auctionID = 104, itemID = 2, quantity = 9, sold = false },
+} }
+eq(ns.Proceeds:ListedQuantity(1), 7, "active unsold unexpired auction stock")
+eq(ns.Proceeds:ListedQuantity(2), 9, "other item counted separately")
+eq(ns.Proceeds:ListedQuantity(3), 0, "no listings for that item")
+
 state = {}
 eq(get().auctionAt, nil, "other character has own history")
 print("auction proceeds tests passed")

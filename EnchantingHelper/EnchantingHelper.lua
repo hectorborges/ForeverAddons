@@ -126,6 +126,9 @@ local function HandleSlash(msg)
     elseif cmd == "off" then
         db.enabled = false
         Print("auto-accept disabled")
+    elseif cmd == "flips" then
+        if SlashCmdList.QUICKFLIPS then SlashCmdList.QUICKFLIPS()
+        else Print("Enable Quick Flips in the AddOns menu.") end
     elseif cmd == "status" then
         Status()
     elseif cmd == "replace" then
@@ -148,6 +151,7 @@ local function HandleSlash(msg)
         Print("/enchantinghelper - toggle auto-accept")
         Print("/enchantinghelper on | off")
         Print("/enchantinghelper status")
+        Print("/enh flips - open Quick Flips")
         Print("/enchantinghelper replace on|off")
         Print("/enchantinghelper trade on|off")
         Print("/enchantinghelper tradeskill on|off")

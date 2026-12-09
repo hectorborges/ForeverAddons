@@ -9,12 +9,13 @@ for _, name in ipairs({ "Market", "Price", "Profit" }) do
     assert(loadfile(name .. ".lua"))("CraftPlan", ns)
 end
 local ingredient, output, shard = 101, 102, 103
-local per, held, yield, estimate, alt
+local per, held, yield, estimate, alt, owned
 ns.Bill = {}
-function ns.Bill:Build(id, n)
+function ns.Bill:Build(id, n, countOwned)
     local entry = { itemID = ingredient, quantity = n * per, effective = held,
         missing = math.max(0, n * per - held) }
     if alt then entry.itemIDs = { ingredient, alt } end
+    if countOwned then entry.owned = owned or held end
     return { recipeID = id, crafts = n, outputItemID = output, outputCount = yield * n,
         entries = { entry } }
 end
@@ -27,7 +28,7 @@ end
 local function reset()
     ns.Price.books = {}
     ns.Profit:InvalidateBest()
-    per, held, yield, estimate, alt = 1, 0, 1, nil, nil
+    per, held, yield, estimate, alt, owned = 1, 0, 1, nil, nil, nil
     wallet, enchanting, settings.ahCut = 10000, true, 0
 end
 local function best(limit)
@@ -170,8 +171,8 @@ function tests.apply_recommended_quantity_in_profit_window()
     ns.SetQuantity = function(_, value) quantity = value end
     CreateFrame, UIParent = widget, widget()
     assert(loadfile("ProfitUI.lua"))("CraftPlan", ns)
-    book(ingredient, { { 10, 5 }, { 30, 10 } })
-    book(output, { { 20, 1 } })
+    book(ingredient, { { 10, 4 }, { 20, 1 }, { 30, 10 } })
+    book(output, { { 25, 1 } })
     ns.ProfitUI:Toggle()
 
     local apply
@@ -182,20 +183,39 @@ function tests.apply_recommended_quantity_in_profit_window()
     apply.scripts.OnClick()
     eq(quantity, 5)
 
-    -- With a ceiling the best batch is capped and the ceiling line offers the
-    -- largest batch that fits.
-    settings.ceilingOn, settings.ceilingCopper = true, 45
+    -- With a ceiling the recommendation becomes the largest batch that fits,
+    -- written as three plain sentences, one after the other.
+    settings.ceilingOn, settings.ceilingCopper = true, 11
+    settings.ownedFree = true
     ns.ProfitUI:Refresh()
-    local ceilingLine, bestLine
+    local buyLine, sellLine, profitLine, planLine
     for _, control in ipairs(controls) do
         if type(control.text) == "string" then
-            if control.text:find("SPEND CEILING", 1, true) then ceilingLine = control.text end
-            if control.text:find("BEST BATCH", 1, true) then bestLine = control.text end
+            if control.text:find("You buy ", 1, true) then buyLine = control.text end
+            if control.text:find("You sell ", 1, true) then sellLine = control.text end
+            if control.text:find("You make ", 1, true) then profitLine = control.text end
+            if control.text:find("CURRENT PLAN", 1, true) then planLine = control.text end
         end
     end
-    assert(ceilingLine and ceilingLine:find("4 crafts", 1, true), tostring(ceilingLine))
-    assert(bestLine and bestLine:find("(ceiling)", 1, true), tostring(bestLine))
+    assert(buyLine and buyLine:find("4 crafts", 1, true), tostring(buyLine))
+    assert(sellLine and sellLine:find("crafted items", 1, true), tostring(sellLine))
+    assert(profitLine and profitLine:find("in profit", 1, true), tostring(profitLine))
+    assert(planLine and planLine:find("SPEND", 1, true), tostring(planLine))
 
+    -- The total row caps the whole batch on its own.
+    settings.ceilingCopper, settings.ceilingTotalCopper = 0, 40
+    ns.ProfitUI:Refresh()
+    local totalLine
+    for _, control in ipairs(controls) do
+        if type(control.text) == "string"
+            and control.text:find("You buy 4 crafts", 1, true) then
+            totalLine = control.text
+        end
+    end
+    assert(totalLine, "a 40c total cap stops the batch at 4 crafts")
+
+    -- Without a ceiling, a batch that loses at every size has no recommendation.
+    settings.ceilingOn = false
     book(output, { { 8, 1 } })
     ns.ProfitUI:Refresh()
     eq(apply.enabled, false)
@@ -228,10 +248,10 @@ end
 function tests.ceiling_returns_the_largest_batch_that_fits()
     book(ingredient, { { 10, 5 }, { 30, 10 } })
     book(output, { { 20, 1 } })
-    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 250)
+    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 21)
     eq(assert(bestBatch).crafts, 5)
     eq(bestBatch.profit, 50)
-    eq(bestBatch.cappedBy, "ceiling")
+    eq(bestBatch.cappedBy, "craft")
     eq(bestBatch.limitedByBudget, false)
     eq(spend.crafts, 11)            -- 230 spent, the next craft would need 260
     eq(spend.cashCost, 230)
@@ -240,14 +260,16 @@ end
 
 function tests.ceiling_caps_the_profit_best()
     book(ingredient, { { 10, 5 }, { 30, 10 } })
-    book(output, { { 20, 1 } })
-    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 45)
-    eq(assert(bestBatch).crafts, 4)
-    eq(bestBatch.profit, 40)
-    eq(bestBatch.cappedBy, "ceiling")
+    book(output, { { 40, 1 } })
+    -- Per craft, 20 only fits the first 10 crafts; the 11th pushes the average
+    -- past it, so the capped best is 10 and the uncapped best is 15.
+    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 20)
+    eq(assert(bestBatch).crafts, 10)
+    eq(bestBatch.profit, 200)
+    eq(bestBatch.cappedBy, "craft")
     eq(bestBatch.limitedByBudget, true)
-    eq(bestBatch.unrestricted.crafts, 5)
-    eq(spend.crafts, 4)
+    eq(bestBatch.unrestricted.crafts, 15)
+    eq(spend.crafts, 10)
 end
 
 function tests.ceiling_below_one_craft_says_so()
@@ -256,9 +278,9 @@ function tests.ceiling_below_one_craft_says_so()
     local bestBatch, reason, _, spend, spendReason =
         ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 5)
     eq(bestBatch, nil)
-    assert(reason:find("ceiling below"), tostring(reason))
+    assert(reason:find("per%-craft ceiling"), tostring(reason))
     eq(spend, nil)
-    assert(spendReason:find("ceiling below"), tostring(spendReason))
+    assert(spendReason:find("per%-craft ceiling"), tostring(spendReason))
 end
 
 function tests.truncated_book_marks_the_supply_cap()
@@ -270,6 +292,80 @@ function tests.truncated_book_marks_the_supply_cap()
     local result = assert(best())
     eq(result.scanCapped, true)
     eq(result.crafts, 100)
+end
+
+function tests.owned_free_counts_bags_up_to_the_need()
+    book(ingredient, { { 10, 20 } })
+    book(output, { { 8, 1 } })
+    per, yield, held, owned = 1, 1, 0, 5
+    -- At replacement value every batch loses, so there is no recommendation.
+    eq(ns.Profit:BestCrafts(ns.Bill:Build(1, 1)), nil)
+    local bestBatch = assert(ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, nil, true))
+    eq(bestBatch.crafts, 5)          -- the five crafts the owned units cover
+    eq(bestBatch.profit, 40)         -- 5 x 8, with nothing bought
+    eq(bestBatch.cashCost, 0)
+    eq(bestBatch.fullCost, 50)
+    eq(bestBatch.costBasis, "cash")
+end
+
+function tests.total_ceiling_caps_the_batch()
+    book(ingredient, { { 10, 5 }, { 30, 10 } })
+    book(output, { { 20, 1 } })
+    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, nil, false, 45)
+    eq(assert(bestBatch).crafts, 4)
+    eq(bestBatch.profit, 40)
+    eq(bestBatch.cappedBy, "total")
+    eq(bestBatch.limitedByBudget, true)
+    eq(bestBatch.unrestricted.crafts, 5)
+    eq(spend.crafts, 4)
+    eq(spend.cashCost, 40)
+end
+
+function tests.total_ceiling_below_one_craft_says_so()
+    book(ingredient, { { 10, 5 } })
+    book(output, { { 20, 1 } })
+    local bestBatch, reason = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, nil, false, 5)
+    eq(bestBatch, nil)
+    assert(reason:find("total ceiling"), tostring(reason))
+end
+
+function tests.per_craft_and_total_ceilings_combine()
+    book(ingredient, { { 10, 5 }, { 30, 10 } })
+    book(output, { { 40, 1 } })
+    -- 20 per craft allows 10; the 250 total would allow 11, so the per-craft
+    -- ceiling is the binding one.
+    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 20, false, 250)
+    eq(assert(bestBatch).crafts, 10)
+    eq(bestBatch.profit, 200)
+    eq(bestBatch.cappedBy, "craft")
+    eq(spend.crafts, 10)
+end
+
+function tests.owned_free_works_with_the_ceiling()
+    book(ingredient, { { 10, 20 } })
+    book(output, { { 8, 1 } })
+    per, yield, held, owned = 1, 1, 0, 5
+    local bestBatch, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), nil, 6, true)
+    eq(assert(bestBatch).crafts, 5)
+    eq(bestBatch.profit, 40)
+    eq(spend.crafts, 12)             -- 7 bought units x 10 = 70; 12 x 6 = 72
+    eq(spend.cashCost, 70)
+    eq(spend.profit, 26)             -- 12 x 8 - 70
+    eq(spend.costBasis, "cash")
+end
+
+function tests.owned_view_makes_current_cash_profit()
+    book(ingredient, { { 10, 20 } })
+    book(output, { { 8, 1 } })
+    per, yield, held = 1, 1, 5
+    local full = ns.Profit:Analyze(ns.Bill:Build(1, 5))
+    eq(full.costBasis, "full")
+    eq(full.sellProfit, -10)         -- 5 x 8 - 5 x 10
+    local cash = ns.Profit:Analyze(ns.Bill:Build(1, 5), true)
+    eq(cash.costBasis, "cash")
+    eq(cash.sellProfit, 40)          -- 5 x 8, nothing bought
+    eq(cash.bestProfit, 40)
+    eq(cash.cashCost, 0)
 end
 
 local count, failures = 0, 0
