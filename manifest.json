@@ -118,7 +118,7 @@
       "version": "1.23.0"
     },
     {
-      "author": "",
+      "author": "Antigravity",
       "fileCount": 2,
       "files": [
         {
@@ -137,15 +137,15 @@
       "hash": "fd83b573894ff33a2aae10411a79f492cb6eee66bc014d1571adea2adad58b57",
       "icon": "",
       "id": "DisenchantWindow",
-      "interface": 0,
-      "notes": "",
-      "savedVariables": "",
+      "interface": 16001,
+      "notes": "Lists every disenchantable item in your bags and casts Disenchant on the one you pick. Type /dw to open it; right-drag its icon to move it.",
+      "savedVariables": "DisenchantWindowDB",
       "size": 24631,
-      "title": "DisenchantWindow",
-      "version": "0.0.0"
+      "title": "Disenchant Window",
+      "version": "1.0.1"
     },
     {
-      "author": "",
+      "author": "Assistant",
       "fileCount": 6,
       "files": [
         {
@@ -180,16 +180,16 @@
         }
       ],
       "folder": "EnchantingHelper",
-      "gameType": "",
+      "gameType": "forever",
       "hash": "e9b15098fa37cabb3509209501bd4a550424ec79e58a541e4e85e2178e2880d0",
-      "icon": "",
+      "icon": "Interface\\Icons\\Trade_Enchanting",
       "id": "EnchantingHelper",
-      "interface": 0,
-      "notes": "",
-      "savedVariables": "",
+      "interface": 16001,
+      "notes": "Automatically accepts the \"replace this enchant?\" confirmation when applying a new enchant over an existing one.",
+      "savedVariables": "EnchantingHelperDB",
       "size": 15839,
-      "title": "EnchantingHelper",
-      "version": "0.0.0"
+      "title": "Enchanting Helper",
+      "version": "1.0.1"
     },
     {
       "author": "Assistant",
@@ -229,7 +229,7 @@
       "version": "2.0"
     },
     {
-      "author": "",
+      "author": "Assistant",
       "fileCount": 3,
       "files": [
         {
@@ -249,16 +249,16 @@
         }
       ],
       "folder": "FishingBar",
-      "gameType": "",
+      "gameType": "forever",
       "hash": "970c6a29581ef025157ff1350fb600751b5ed448eb3d4ab23908ff10828edc9f",
-      "icon": "",
+      "icon": "Interface\\Icons\\Trade_Fishing",
       "id": "FishingBar",
-      "interface": 0,
-      "notes": "",
-      "savedVariables": "",
+      "interface": 16001,
+      "notes": "A small movable fishing toolbar: best pole, best lure, cast/reel, gear flyouts, and fishing/hooked animations.",
+      "savedVariables": "FishingBarDB",
       "size": 95807,
-      "title": "FishingBar",
-      "version": "0.0.0"
+      "title": "Fishing Bar",
+      "version": "1.1.0"
     },
     {
       "author": "Assistant",
@@ -366,7 +366,7 @@
     }
   ],
   "branch": "main",
-  "generated": "2026-12-09T21:50:12Z",
+  "generated": "2026-12-09T22:02:01Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",
