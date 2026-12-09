@@ -12,8 +12,12 @@ RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/{GIT
 
 MANIFEST_FILENAME = "manifest.json"
 MANIFEST_URL = f"{RAW_BASE}/{MANIFEST_FILENAME}"
-#: Fallback index host, used when raw.githubusercontent.com is unreachable.
+#: Fallback index hosts, tried in order when raw.githubusercontent is unreachable.
 MANIFEST_URL_FALLBACK = (
     f"https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@{GITHUB_BRANCH}/"
+    f"{MANIFEST_FILENAME}"
+)
+MANIFEST_URL_FALLBACK_2 = (
+    f"https://raw.githack.com/{GITHUB_OWNER}/{GITHUB_REPO}/{GITHUB_BRANCH}/"
     f"{MANIFEST_FILENAME}"
 )

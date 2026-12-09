@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .. import __version__, fsbrowse, project
 from ..config import Config
@@ -84,6 +85,12 @@ class ClientApp(Application):
         cache = self._read_cache()
         return cache["manifest"] if cache else None
 
+    def _last_good_url(self) -> str | None:
+        """The mirror that worked last time, tried first next time."""
+        cache = self._read_cache() or {}
+        value = str(cache.get("sourceUrl") or "").strip()
+        return value or None
+
     def _require_manifest(self) -> dict[str, Any]:
         manifest = self._manifest()
         if not manifest:
@@ -113,6 +120,7 @@ class ClientApp(Application):
                 "manifestUrl": self.config.manifest_url,
                 "manifestExists": bool(manifest),
                 "manifestFetchedAt": cache.get("fetchedAt"),
+                "manifestSource": cache.get("sourceUrl"),
                 "manifestGenerated": (manifest or {}).get("generated"),
                 "manifestName": (manifest or {}).get("name", "Forever Addons"),
                 "manifestRepository": (manifest or {}).get("repository", project.REPO_URL),
@@ -166,7 +174,9 @@ class ClientApp(Application):
         def work(job: Job) -> dict[str, Any]:
             job.note(f"Checking {url}")
             job.report(0.15)
-            manifest, used_url, errors = _fetch_manifest(url, job)
+            manifest, used_url, errors = _fetch_manifest(
+                url, job, preferred=self._last_good_url()
+            )
             job.report(0.75, "Reading addon list...")
             self._write_cache(manifest, used_url)
             job.report(1.0, "Addon list updated")
@@ -257,7 +267,7 @@ class ClientApp(Application):
                 # Re-fetch once and retry before bothering the user.
                 job.note("Addon list was out of date - refreshing and retrying...")
                 fresh_manifest, used_url, _errors = _fetch_manifest(
-                    self.config.manifest_url, job
+                    self.config.manifest_url, job, preferred=self._last_good_url()
                 )
                 self._write_cache(fresh_manifest, used_url)
                 wanted = {a["id"] for a in addons}
@@ -370,47 +380,69 @@ class ClientApp(Application):
 # --------------------------------------------------------------------------- fetching
 
 
+def _mirror_variants(url: str) -> list[str]:
+    """The same manifest on the other hosts, for networks that block one of them."""
+    parsed = urlsplit(url)
+    parts = [part for part in parsed.path.split("/") if part]
+    host = (parsed.netloc or "").lower()
+    owner = repo = branch = ""
+    rest = ""
+    if host == "raw.githubusercontent.com" and len(parts) >= 4:
+        owner, repo, branch, rest = parts[0], parts[1], parts[2], "/".join(parts[3:])
+    elif host == "cdn.jsdelivr.net" and len(parts) >= 4 and parts[0] == "gh":
+        owner = parts[1]
+        repo, _, branch = parts[2].partition("@")
+        rest = "/".join(parts[3:])
+        branch = branch or project.GITHUB_BRANCH
+    elif host == "raw.githack.com" and len(parts) >= 4:
+        owner, repo, branch, rest = parts[0], parts[1], parts[2], "/".join(parts[3:])
+    if not (owner and repo and branch and rest):
+        return []
+    return [
+        f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{rest}",
+        f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{rest}",
+        f"https://raw.githack.com/{owner}/{repo}/{branch}/{rest}",
+    ]
+
+
 def _fallback_urls(url: str) -> list[str]:
-    """Alternate mirrors for the default GitHub-hosted manifest."""
-    urls: list[str] = []
-    if "raw.githubusercontent.com" in url:
-        path = url.split("raw.githubusercontent.com/", 1)[1]
-        parts = path.split("/")
-        if len(parts) >= 4:
-            owner, repo, branch = parts[0], parts[1], parts[2]
-            rest = "/".join(parts[3:])
-            urls.append(f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{rest}")
-    elif "cdn.jsdelivr.net/gh/" in url:
-        path = url.split("cdn.jsdelivr.net/gh/", 1)[1]
-        parts = path.split("/")
-        if len(parts) >= 3:
-            owner, repo_branch = parts[0], parts[1]
-            repo, _, branch = repo_branch.partition("@")
-            rest = "/".join(parts[2:])
-            urls.append(f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{rest}")
-    if url == project.MANIFEST_URL:
-        urls.append(project.MANIFEST_URL_FALLBACK)
-    return urls
+    """Alternate mirrors for a GitHub-hosted manifest, skipping the one asked for."""
+    variants = _mirror_variants(url)
+    if not variants:
+        if url == project.MANIFEST_URL:
+            variants = [project.MANIFEST_URL_FALLBACK, project.MANIFEST_URL_FALLBACK_2]
+        else:
+            return []
+    return [candidate for candidate in variants if candidate != url]
 
 
-def _fetch_manifest(url: str, job: Job) -> tuple[dict[str, Any], str, list[str]]:
+def _fetch_manifest(
+    url: str, job: Job, preferred: str | None = None
+) -> tuple[dict[str, Any], str, list[str]]:
+    """Try the configured URL, the last host that worked, then the mirrors."""
     errors: list[str] = []
-    attempts = [url, *_fallback_urls(url)]
+    attempts: list[str] = []
+    for candidate in (preferred, url, *_fallback_urls(url)):
+        if candidate and candidate not in attempts:
+            attempts.append(candidate)
+
     for index, candidate in enumerate(attempts):
         if index:
             job.note(f"Trying mirror: {candidate}")
         try:
-            data = fetch_json(cache_busted(candidate), retries=2)
+            data = fetch_json(cache_busted(candidate), retries=1, timeout=15)
         except FetchError as exc:
             errors.append(f"{candidate}: {exc}")
+            job.note(f"  failed: {exc}")
             continue
         try:
             manifest = validate_manifest(data)
         except ManifestError as exc:
             errors.append(f"{candidate}: {exc}")
+            job.note(f"  invalid: {exc}")
             continue
         return manifest, candidate, errors
 
     raise ApiError(
-        "Could not download the addon list.\n" + "\n".join(errors[:3]), status=502
+        "Could not download the addon list.\n" + "\n".join(errors[:4]), status=502
     )

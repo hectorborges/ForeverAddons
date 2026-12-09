@@ -22,21 +22,71 @@ from .addons import describe_addon_files, discover_addon_dirs, find_toc
 from .toc import Toc
 from .util import (
     aggregate_hash,
+    atomic_write_text,
     canonical_json,
     coerce_int,
     compare_versions,
     is_sha256,
     now_iso,
+    read_json,
     safe_rel_path,
 )
 
 SCHEMA_VERSION = 1
 MANIFEST_FILENAME = "manifest.json"
+#: Repository-level settings (currently: addons that are private to the author).
+CONFIG_FILENAME = ".foreveraddons.json"
+CONFIG_SCHEMA = 1
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$")
 
 
 class ManifestError(Exception):
     """Raised when a manifest is missing, malformed, or unsafe to install."""
+
+
+# --------------------------------------------------------------------------- repo config
+
+
+def repo_config_path(repo: Path) -> Path:
+    return repo / CONFIG_FILENAME
+
+
+def load_repo_config(repo: Path) -> dict[str, Any]:
+    data = read_json(repo_config_path(repo), None)
+    if not isinstance(data, dict) or data.get("schema") != CONFIG_SCHEMA:
+        return {"schema": CONFIG_SCHEMA, "private": []}
+    private = data.get("private")
+    if not isinstance(private, list):
+        private = []
+    return {
+        "schema": CONFIG_SCHEMA,
+        "private": [entry for entry in private if isinstance(entry, str)],
+    }
+
+
+def save_repo_config(repo: Path, config: dict[str, Any]) -> None:
+    private = sorted({entry for entry in config.get("private", []) if entry})
+    atomic_write_text(
+        repo_config_path(repo),
+        canonical_json({"schema": CONFIG_SCHEMA, "private": private}),
+    )
+
+
+def private_ids(repo: Path) -> set[str]:
+    """Addons that stay in the repo but are never shipped to players."""
+    return set(load_repo_config(repo)["private"])
+
+
+def set_private(repo: Path, addon_id: str, private: bool) -> list[str]:
+    config = load_repo_config(repo)
+    ids = set(config["private"])
+    if private:
+        ids.add(addon_id)
+    else:
+        ids.discard(addon_id)
+    config["private"] = sorted(ids)
+    save_repo_config(repo, config)
+    return config["private"]
 
 
 # --------------------------------------------------------------------------- build
@@ -50,7 +100,10 @@ def build_manifest(
     name: str = "Forever Addons",
 ) -> dict[str, Any]:
     addons: list[dict[str, Any]] = []
+    private = private_ids(repo)
     for folder in discover_addon_dirs(repo):
+        if folder.name in private:
+            continue  # private to the author: in the repo, never in the manifest
         toc_path = find_toc(folder)
         toc = Toc.load(toc_path) if toc_path else Toc(path=folder / f"{folder.name}.toc")
         files = describe_addon_files(folder)

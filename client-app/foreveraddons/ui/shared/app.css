@@ -375,6 +375,8 @@ h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.09em; color: 
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
 }
 .addon-card.updating { border-color: rgba(123, 108, 255, 0.5); }
+.addon-card.is-private { opacity: 0.72; }
+.addon-card.is-private:hover { opacity: 1; }
 
 .addon-icon {
   width: 46px;

@@ -165,15 +165,24 @@
     const data = state.data;
     renderSetupBanner();
     const addons = data.addons || [];
-    const changed = addons.filter((a) => a.state !== "published").length;
-    const published = addons.filter((a) => a.state === "published").length;
-    const totalFiles = addons.reduce((sum, a) => sum + (a.fileCount || 0), 0);
+    const shared = addons.filter((a) => !a.private);
+    const privateAddons = addons.filter((a) => a.private);
+    const changed = shared.filter((a) => a.state !== "published").length;
+    const published = shared.filter((a) => a.state === "published").length;
+    const totalFiles = shared.reduce((sum, a) => sum + (a.fileCount || 0), 0);
     const manifestInfo = data.manifest || {};
 
+    const privateChip = qs("#chip-private");
+    if (privateChip) {
+      privateChip.innerHTML = `Private <span class="count">${privateAddons.length}</span>`;
+      privateChip.style.display = privateAddons.length ? "" : "none";
+    }
+
     qs("#addon-stats").innerHTML = `
-      <div class="stat"><div class="value">${addons.length}</div><div class="label">Addons</div></div>
+      <div class="stat"><div class="value">${shared.length}</div><div class="label">Shared addons</div></div>
       <div class="stat ${changed ? "accent" : ""}"><div class="value">${changed}</div><div class="label">Waiting to publish</div></div>
       <div class="stat"><div class="value">${published}</div><div class="label">Published</div></div>
+      ${privateAddons.length ? `<div class="stat"><div class="value">${privateAddons.length}</div><div class="label">Private</div></div>` : ""}
       <div class="stat"><div class="value">${totalFiles}</div><div class="label">Files</div></div>
       <div class="stat"><div class="value" style="font-size:15px;font-weight:600;padding-top:6px">${manifestInfo.exists ? timeAgo(manifestInfo.generated) : "never"}</div><div class="label">Last published</div></div>`;
 
@@ -286,6 +295,8 @@
   function renderAddonGrid() {
     const grid = qs("#addon-grid");
     const addons = (state.data.addons || []).filter((addon) => {
+      if (state.filter === "private") return Boolean(addon.private);
+      if (addon.private) return false;
       if (state.filter === "source" && addon.sourceState !== "changed") return false;
       if (state.filter === "changed" && addon.state === "published") return false;
       if (state.filter === "published" && addon.state !== "published") return false;
@@ -313,11 +324,20 @@
       .map((addon) => {
         const accent = gradientFor(addon.id);
         const sourceChanged = addon.sourceState === "changed";
+        const isPrivate = Boolean(addon.private);
         const version = sourceChanged && addon.sourceVersion && addon.sourceVersion !== addon.version
           ? `${esc(addon.version)} <span class="faint">→</span> ${esc(addon.sourceVersion)}`
           : esc(addon.version);
+        const statePill = isPrivate
+          ? pill("private")
+          : sourceChanged
+            ? pill("source-changed")
+            : pill(addon.state);
+        const action = isPrivate
+          ? `<button class="btn btn-sm" data-share="${esc(addon.id)}">${icon("eye")} Share</button>`
+          : `<button class="btn btn-ghost btn-sm" data-private="${esc(addon.id)}" title="Keep this addon for myself (never shipped)">${icon("eyeOff")}</button>`;
         return `
-        <div class="addon-card" data-id="${esc(addon.id)}">
+        <div class="addon-card${isPrivate ? " is-private" : ""}" data-id="${esc(addon.id)}">
           <div class="addon-icon" style="background:${accent}">${esc(initials(addon.title, addon.id))}</div>
           <div class="addon-body">
             <div class="addon-head">
@@ -327,11 +347,12 @@
             <div class="addon-author truncate">${esc(addon.author || "no author")} · ${addon.fileCount} file(s) · ${fmtSize(addon.size)}</div>
             <div class="addon-notes">${esc(addon.notes || "No description in the .toc file.")}</div>
             <div class="addon-foot">
-              ${sourceChanged ? pill("source-changed") : pill(addon.state)}
+              ${statePill}
               ${addon.dirty && !sourceChanged ? `<span class="pill pill-grey no-dot">uncommitted</span>` : ""}
               <span class="spacer"></span>
               <span class="faint tiny mono">${esc(addon.id)}</span>
-              ${sourceChanged ? `<button class="btn btn-primary btn-sm" data-sync="${esc(addon.id)}">${icon("arrowUp")} Update</button>` : ""}
+              ${sourceChanged && !isPrivate ? `<button class="btn btn-primary btn-sm" data-sync="${esc(addon.id)}">${icon("arrowUp")} Update</button>` : ""}
+              ${action}
             </div>
           </div>
         </div>`;
@@ -344,6 +365,18 @@
         button.addEventListener("click", (event) => {
           event.stopPropagation();
           syncAddons([button.dataset.sync]);
+        });
+      });
+      qsa("[data-private]", card).forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          togglePrivate(button.dataset.private, true);
+        });
+      });
+      qsa("[data-share]", card).forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          togglePrivate(button.dataset.share, false);
         });
       });
     });
@@ -468,6 +501,38 @@
     api("/api/open", { method: "POST", body: { path: state.data.repoPath } }).catch((error) =>
       toast(error.message, "error")
     );
+  }
+
+  async function togglePrivate(id, makePrivate) {
+    const addon = (state.data.addons || []).find((item) => item.id === id);
+    const title = (addon && addon.title) || id;
+    if (makePrivate) {
+      const ok = await confirm({
+        title: `Keep ${title} for yourself?`,
+        message:
+          "It stays in your repository — versioned, backed up, yours — but disappears from the list " +
+          "friends get. Their installed copies stay where they are and simply stop updating.<br><br>" +
+          "Press <strong>Publish</strong> afterwards to apply it.",
+        okLabel: "Make private",
+      });
+      if (!ok) return;
+    }
+    try {
+      const result = await api("/api/addon/private", {
+        method: "POST",
+        body: { id, private: makePrivate },
+      });
+      state.data = result.state;
+      render();
+      toast(
+        makePrivate
+          ? `${title} is private now. Publish to apply it.`
+          : `${title} is shared again. Publish to apply it.`,
+        makePrivate ? "info" : "success"
+      );
+    } catch (error) {
+      toast(error.message, "error", "Could not change that");
+    }
   }
 
   // ------------------------------------------------------------------ source folder
@@ -675,7 +740,7 @@
     qs("#drawer-icon").style.background = gradientFor(detail.id);
     qs("#drawer-icon").textContent = initials(addon.title, detail.id);
     qs("#drawer-title").textContent = addon.title || detail.id;
-    qs("#drawer-sub").textContent = `${detail.id} · ${detail.published ? `published as ${detail.publishedVersion}` : "never published"}`;
+    qs("#drawer-sub").textContent = `${detail.id} · ${detail.published ? `published as ${detail.publishedVersion}` : "never published"}${detail.private ? " · private" : ""}`;
 
     const fields = detail.fields || {};
     const value = (key) => esc(fields[key] || "");
@@ -761,10 +826,16 @@
 
     qs("#drawer-foot").innerHTML = `
       <button class="btn btn-danger btn-sm" id="delete-addon">${icon("trash")} Delete</button>
+      <button class="btn btn-sm" id="toggle-private">${detail.private ? `${icon("eye")} Share with friends` : `${icon("eyeOff")} Keep private`}</button>
       <span class="spacer"></span>
       <button class="btn btn-ghost" id="cancel-edit">Cancel</button>
       <button class="btn btn-primary" id="save-addon">${icon("save")} Save changes</button>`;
 
+    qs("#toggle-private").addEventListener("click", () => {
+      const next = !detail.private;
+      closeDrawer();
+      togglePrivate(detail.id, next);
+    });
     qs("#delete-addon").addEventListener("click", deleteAddon);
     qs("#cancel-edit").addEventListener("click", closeDrawer);
     qs("#save-addon").addEventListener("click", (event) => saveEditor(event.currentTarget));
@@ -931,7 +1002,11 @@
         <div class="field">
           <label>Description</label>
           <textarea class="textarea" id="new-notes" rows="2" placeholder="What does it do?"></textarea>
-        </div>`,
+        </div>
+        <label class="checkbox">
+          <input type="checkbox" id="new-private">
+          <span>Private — only for me, never shipped to friends</span>
+        </label>`,
       actions: [
         { label: "Cancel", class: "btn-ghost", value: false },
         {
@@ -944,6 +1019,7 @@
               version: qs("#new-version", box).value.trim(),
               author: qs("#new-author", box).value.trim(),
               notes: qs("#new-notes", box).value.trim(),
+              private: qs("#new-private", box).checked,
             };
             if (!body.folder) { toast("Folder name is required.", "warn"); return false; }
             try {
@@ -1008,7 +1084,26 @@
           </div>
         </div>`;
     } else {
-      const row = (item, kind) => `
+      const isPrivateNow = (addonId) =>
+        (state.data.addons || []).some((addon) => addon.id === addonId && addon.private);
+
+      const row = (item, kind) => {
+        const nowPrivate = kind === "removed" && isPrivateNow(item.id);
+        const detail =
+          kind === "updated" && item.previousVersion
+            ? `${esc(item.previousVersion)} → ${esc(item.version)}${item.versionChanged ? "" : " (content changed)"}`
+            : kind === "added"
+              ? "New addon"
+              : nowPrivate
+                ? "Now private — friends keep their copy but stop getting updates"
+                : "Removed from the repository";
+        const tag = nowPrivate
+          ? pill("private", "Private")
+          : pill(
+              kind === "added" ? "unpublished" : kind === "removed" ? "error" : "changed",
+              kind === "added" ? "New" : kind === "removed" ? "Remove" : item.versionChanged ? "Updated" : "Changed"
+            );
+        return `
         <div class="list-row">
           <div class="addon-icon" style="width:30px;height:30px;border-radius:8px;font-size:13px;background:${gradientFor(item.id)}">${esc(initials(item.title, item.id))}</div>
           <div class="grow">
@@ -1016,13 +1111,11 @@
               <span style="font-weight:600">${esc(item.title || item.id)}</span>
               <span class="mono faint tiny">${esc(item.version || "")}</span>
             </div>
-            <div class="faint tiny">${kind === "updated" && item.previousVersion
-              ? `${esc(item.previousVersion)} → ${esc(item.version)}${item.versionChanged ? "" : " (content changed)"}`
-              : kind === "added" ? "New addon" : "Removed from the repository"}</div>
+            <div class="faint tiny">${detail}</div>
           </div>
-          ${pill(kind === "added" ? "unpublished" : kind === "removed" ? "error" : "changed",
-                 kind === "added" ? "New" : kind === "removed" ? "Remove" : item.versionChanged ? "Updated" : "Changed")}
+          ${tag}
         </div>`;
+      };
 
       holder.innerHTML = `
         <div class="stats">

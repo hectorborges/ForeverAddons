@@ -259,9 +259,19 @@
             <p>Check your internet connection and try again. If it keeps failing, ask Hector
               whether the addon list has been published yet.</p>
             <button class="btn btn-sm btn-primary" id="retry-refresh">${icon("refresh")} Try again</button>
+            <button class="btn btn-sm btn-ghost" id="copy-error">Copy details</button>
             <div class="faint tiny" style="margin-top:14px;max-width:520px;margin-left:auto;margin-right:auto">${esc(state.refreshError)}</div>
           </div>`;
         qs("#retry-refresh").addEventListener("click", () => refresh(false));
+        qs("#copy-error").addEventListener("click", async () => {
+          const text = `${state.refreshError}\n\n${(state.data.settings || {}).manifestUrl || ""}`;
+          try {
+            await navigator.clipboard.writeText(text);
+            toast("Details copied — paste them to Hector.", "success");
+          } catch (error) {
+            toast("Could not copy. Select the text above instead.", "warn");
+          }
+        });
         return;
       }
       grid.innerHTML = `
@@ -718,9 +728,18 @@
         <div class="kv" style="margin-bottom:14px">
           <div class="k">App version</div><div class="v">${esc(data.appVersion)}</div>
           <div class="k">Addon list</div><div class="v mono" style="word-break:break-all">${esc(data.manifestUrl)}</div>
+          <div class="k">Last working source</div><div class="v mono" style="word-break:break-all">${esc(data.manifestSource || "—")}</div>
           <div class="k">List updated</div><div class="v">${data.manifestFetchedAt ? esc(fmtDate(data.manifestFetchedAt)) : "never"}</div>
           <div class="k">Source</div><div class="v">${esc(data.manifestRepository || "")}</div>
           <div class="k">Addons</div><div class="v">${(data.addons || []).length} available · ${(data.backups || []).length} backup(s)</div>
+        </div>
+        <div class="field">
+          <label>Addon list address</label>
+          <div style="display:flex;gap:8px">
+            <input class="input mono" id="manifest-url" value="${esc(data.manifestUrl)}">
+            <button class="btn" id="manifest-save">${icon("save")} Save</button>
+          </div>
+          <div class="hint">Only change this if GitHub is blocked on your network — the app already tries three mirrors.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-ghost" id="open-logs">${icon("folder")} Log folder</button>
@@ -782,6 +801,19 @@
     });
     qs("#open-logs").addEventListener("click", () => openKind("logs"));
     qs("#open-backups").addEventListener("click", () => openKind("backups"));
+    qs("#manifest-save").addEventListener("click", async (event) => {
+      const url = qs("#manifest-url").value.trim();
+      await App.busy(event.currentTarget, async () => {
+        try {
+          await api("/api/settings", { method: "POST", body: { manifestUrl: url } });
+          await load();
+          toast("Addon list address saved.", "success");
+          await refresh(false);
+        } catch (error) {
+          toast(error.message, "error");
+        }
+      });
+    });
   }
 
   async function detectDirs() {

@@ -23,6 +23,8 @@ from ..manifest import (
     diff_manifests,
     load_manifest,
     manifest_text,
+    private_ids,
+    set_private,
 )
 from ..runtime import Application
 from ..server import ApiError
@@ -69,6 +71,7 @@ class PublisherApp(Application):
         r.post("/api/addon/bump", self.api_addon_bump)
         r.post("/api/addon/create", self.api_addon_create)
         r.post("/api/addon/delete", self.api_addon_delete)
+        r.post("/api/addon/private", self.api_addon_private)
         r.post("/api/addon/sync", self.api_sync)
         r.post("/api/source/detect", self.api_source_detect)
         r.post("/api/publish", self.api_publish)
@@ -264,6 +267,7 @@ class PublisherApp(Application):
 
         addons: list[dict[str, Any]] = []
         repo_hashes: dict[str, str] = {}
+        private = private_ids(repo) if repo_exists else set()
         if repo_exists:
             for folder in discover_addon_dirs(repo):
                 toc_path = find_toc(folder)
@@ -286,7 +290,10 @@ class PublisherApp(Application):
                 digest = _aggregate(files)
                 repo_hashes[folder.name] = digest
                 previous = published.get(folder.name)
-                if previous is None:
+                is_private = folder.name in private
+                if is_private:
+                    addon_state = "private"
+                elif previous is None:
                     addon_state = "unpublished"
                 elif previous.get("hash") != digest:
                     addon_state = "changed"
@@ -305,6 +312,7 @@ class PublisherApp(Application):
                         "fileCount": len(files),
                         "hash": digest,
                         "state": addon_state,
+                        "private": is_private,
                         "publishedVersion": (previous or {}).get("version"),
                         "dirty": folder.name.lower() in dirty,
                         "tocFile": toc_path.name,
@@ -441,6 +449,7 @@ class PublisherApp(Application):
             "id": addon_id,
             "folder": str(folder),
             "tocPath": str(find_toc(folder) or ""),
+            "private": addon_id in private_ids(self._repo()),
             "fields": dict(toc.fields),
             "headerOrder": HEADER_ORDER,
             "files": files,
@@ -525,6 +534,8 @@ class PublisherApp(Application):
             folder / f"{folder_name}.lua",
             f"-- {title}\n-- Created with Forever Addons Publisher\n\n",
         )
+        if body.get("private"):
+            set_private(repo, folder_name, True)
         return {"ok": True, "id": folder_name}
 
     def api_addon_delete(self, _query, body):
@@ -534,8 +545,26 @@ class PublisherApp(Application):
             raise ApiError("Deletion needs confirmation.")
         folder, _toc = self._addon(addon_id)
         shutil.rmtree(folder)
+        set_private(self._repo(), addon_id, False)
         self.log(f"Deleted addon folder {folder}")
         return {"ok": True, "id": addon_id}
+
+    def api_addon_private(self, _query, body):
+        """Mark an addon as private: it stays in the repo but is never shipped."""
+        body = body or {}
+        addon_id = str(body.get("id") or "")
+        make_private = bool(body.get("private", True))
+        repo = self._repo()
+        self._addon(addon_id)  # validates the id exists
+        try:
+            remaining = set_private(repo, addon_id, make_private)
+        except OSError as exc:
+            raise ApiError(f"Could not save the setting: {exc}") from None
+        self._source_cache.pop(addon_id, None)
+        self.log(
+            f"{'Made private' if make_private else 'Shared with players'}: {addon_id}"
+        )
+        return {"ok": True, "private": sorted(remaining), "state": self._state()}
 
     # ------------------------------------------------------------------ source folder
 
@@ -798,7 +827,7 @@ class PublisherApp(Application):
             )
             return {"published": False, "reason": "Nothing to publish."}
 
-        commit_message = message or _auto_message(summary)
+        commit_message = message or _auto_message(summary, private_ids(repo))
         job.report(0.6, f"Committing {staged_count} change(s)...")
         commit_hash = gitrepo.commit(repo, commit_message)
         job.note(f"Committed {commit_hash}: {commit_message}")
@@ -1014,10 +1043,11 @@ def _same_content(previous: dict[str, Any] | None, current: dict[str, Any]) -> b
     return key(previous) == key(current)
 
 
-def _auto_message(summary: dict[str, Any]) -> str:
+def _auto_message(summary: dict[str, Any], private: set[str] | None = None) -> str:
     added = summary.get("added", [])
     updated = summary.get("updated", [])
     removed = summary.get("removed", [])
+    private = private or set()
 
     if added and not updated and not removed:
         names = [f"{a['id']} {a['version']}" for a in added]
@@ -1035,7 +1065,10 @@ def _auto_message(summary: dict[str, Any]) -> str:
         else:
             parts.append(f"update {addon['id']}")
     for addon in removed[:4]:
-        parts.append(f"remove {addon['id']}")
+        if addon["id"] in private:
+            parts.append(f"make {addon['id']} private")
+        else:
+            parts.append(f"remove {addon['id']}")
     if not parts:
         return f"Update manifest ({now_iso()})"
     return ("Publish " + ", ".join(parts))[:200]
