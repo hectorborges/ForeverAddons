@@ -34,15 +34,16 @@ jobs:
       - name: Build the app bundle
         run: |
           if [ -d client-app ]; then SRC=client-app; else SRC=app; fi
+          ROOT="$(pwd)"
           echo "Building from $SRC"
           python -m PyInstaller \
             --noconfirm --clean --windowed --onedir \
             --name "ForeverAddons Client" \
-            --icon "$SRC/assets/app.icns" \
-            --paths "$SRC" \
-            --add-data "$SRC/foreveraddons/ui:foreveraddons/ui" \
-            --distpath "dist-mac" --workpath "build-mac" --specpath "build-mac" \
-            "$SRC/run_client.py"
+            --icon "$ROOT/$SRC/assets/app.icns" \
+            --paths "$ROOT/$SRC" \
+            --add-data "$ROOT/$SRC/foreveraddons/ui:foreveraddons/ui" \
+            --distpath "$ROOT/dist-mac" --workpath "$ROOT/build-mac" --specpath "$ROOT/build-mac" \
+            "$ROOT/$SRC/run_client.py"
 
       - name: Tidy Info.plist
         run: |
