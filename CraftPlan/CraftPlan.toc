@@ -1,0 +1,30 @@
+## Interface: 16001
+## AllowLoadGameType: forever
+## Title: CraftPlan
+## Notes: Multiply a recipe: see every reagent for N crafts, understand what drives the price, find the best time to buy, compare selling with disenchanting, find the best affordable craft count, and see what each auction house visit cost against what it returns. Type /cp.
+## Author: hecto
+## Version: 1.21.0
+## SavedVariables: CraftPlanDB
+## SavedVariablesPerCharacter: CraftPlanDBChar
+## OptionalDeps: Auctionator
+## X-Category: Professions
+## IconTexture: Interface\Icons\INV_Misc_Note_06
+
+Core.lua
+Bill.lua
+Price.lua
+Auction.lua
+Market.lua
+Disenchant.lua
+Profit.lua
+Mail.lua
+Proceeds.lua
+Session.lua
+UI.lua
+MarketUI.lua
+ProfitUI.lua
+SessionUI.lua
+MailUI.lua
+Salvage.lua
+Sell.lua
+SellUI.lua

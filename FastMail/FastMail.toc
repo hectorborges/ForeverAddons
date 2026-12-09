@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: FastMail
-## Notes: Quickly mail duplicate items from your inventory.
+## Notes: Quickly loot your mailbox and mail duplicate items (WoW: Forever).
 ## Author: Assistant
-## Version: 1.0
+## Version: 2.0
 
 FastMail.lua
 FastTrade.lua

@@ -1,0 +1,4 @@
+# Keep addon files byte-for-byte stable: no end-of-line conversion on checkout
+# or commit. The updater verifies every file by SHA-256, so the bytes in the
+# working tree must always match the bytes in the repository.
+* -text

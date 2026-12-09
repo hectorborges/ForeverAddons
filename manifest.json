@@ -1,0 +1,319 @@
+{
+  "addons": [
+    {
+      "author": "Assistant",
+      "fileCount": 3,
+      "files": [
+        {
+          "path": "BuffHelper.lua",
+          "sha256": "99ff62ab087705275debfdff625a87d982370b37b174cde17dbaeab991514cf6",
+          "size": 36561
+        },
+        {
+          "path": "BuffHelper.toc",
+          "sha256": "255947ad09486dc06ef8a6683577c9571ab7a56d78d9fc4de6a4e4b727859e83",
+          "size": 360
+        },
+        {
+          "path": "README.md",
+          "sha256": "74ca71dd0951646e3109f0b8076f509fa1d54795e34f71411200ee41ec624a48",
+          "size": 3008
+        }
+      ],
+      "folder": "BuffHelper",
+      "gameType": "forever",
+      "hash": "395eea0f774da0fe158419499dd9526e1c94d4f7383fad9dde30ddadb128db64",
+      "icon": "Interface\\Icons\\Spell_Holy_PowerWordFortitude",
+      "id": "BuffHelper",
+      "interface": 16001,
+      "notes": "Small movable buff bar. Click a buff to cast it on the next eligible target: you, then party/raid, then nearby friendly players.",
+      "savedVariables": "BuffHelperDB",
+      "size": 39929,
+      "title": "Buff Helper",
+      "version": "1.0.0"
+    },
+    {
+      "author": "hecto",
+      "fileCount": 20,
+      "files": [
+        {
+          "path": "Auction.lua",
+          "sha256": "16add39e806e32489f5566c223d471768d3e564ed8054b20fe48285dcf50a61e",
+          "size": 22121
+        },
+        {
+          "path": "Bill.lua",
+          "sha256": "9116dcfe2d95f678262395019902db86a2fa0e9b5a6007735cccb9f27b80715f",
+          "size": 10443
+        },
+        {
+          "path": "Core.lua",
+          "sha256": "16850c41520f8bac7156a023fd85e1bf11a446a51f6451b50c3a0a1225c5fb88",
+          "size": 52306
+        },
+        {
+          "path": "CraftPlan.toc",
+          "sha256": "1492f86381452eb0678751acd1901b614a82ac8e79f660fa933e304dda5afa56",
+          "size": 795
+        },
+        {
+          "path": "Disenchant.lua",
+          "sha256": "3a903396df1d4e03654ca7418dea9118b23f01b7483c5f2038887baf8de909a4",
+          "size": 17346
+        },
+        {
+          "path": "Mail.lua",
+          "sha256": "341d7d234820184e437ed7994650cee18b0114b5a6981567435a586029240ec5",
+          "size": 77861
+        },
+        {
+          "path": "MailUI.lua",
+          "sha256": "89032b93c2dad4f5058a218fc2fb47b66c09e286aac6da653a0d691b754c31c7",
+          "size": 30057
+        },
+        {
+          "path": "Market.lua",
+          "sha256": "373912c5ebbec8d9045b380aa39c98138e122f08d7218ef2e04e93808df98e48",
+          "size": 80853
+        },
+        {
+          "path": "MarketUI.lua",
+          "sha256": "cb7a73cd77d8d3ad87f1790be10fb404ec8f4f58479f38d6ccb384114c7eee81",
+          "size": 44268
+        },
+        {
+          "path": "Price.lua",
+          "sha256": "a75e3eb3747e0afc0fc8d0c1aee2478db0d2a5dbac8b9a60bbb4f2fd8c673c0c",
+          "size": 14898
+        },
+        {
+          "path": "Proceeds.lua",
+          "sha256": "657b8bc1bef66f592500284c7852b2353b6d1d5cb9b5b41f83d2b98b2584fb7f",
+          "size": 16605
+        },
+        {
+          "path": "Profit.lua",
+          "sha256": "83a0b246266ac30bec7027077d48439afe569f76600714e332141a4ed01f2f0e",
+          "size": 24346
+        },
+        {
+          "path": "ProfitUI.lua",
+          "sha256": "e955daacf8689a1a18375642f8184ff9c0c2ede39b502eb412dc77a2a61108e2",
+          "size": 34386
+        },
+        {
+          "path": "README.md",
+          "sha256": "4b4a7fda1c703ffd62b4b7491041d62186138ff87e54da8567caac7c418e899f",
+          "size": 46689
+        },
+        {
+          "path": "Salvage.lua",
+          "sha256": "c9a3d969d881579cc53123c32a6d5c216988111d0d775104c4cf8ed92c2cd7e5",
+          "size": 74486
+        },
+        {
+          "path": "Sell.lua",
+          "sha256": "c04d280f2fbe6ef6952f6c36bc2495602c1c76c873b1d904b23470fa255b5f18",
+          "size": 7075
+        },
+        {
+          "path": "SellUI.lua",
+          "sha256": "42376e972a60194f938a4aff0e0558d45a0184b6a3afd5c38c0e973f6ec8546a",
+          "size": 18919
+        },
+        {
+          "path": "Session.lua",
+          "sha256": "72b0d679f548b09182047a1382ff3ad8de79835e97eda54802a0c7538f955f86",
+          "size": 24782
+        },
+        {
+          "path": "SessionUI.lua",
+          "sha256": "3d8a8b0edf6e565115e7c142b2af98c63ac5f8a7e99e6bf28782fc3152e94474",
+          "size": 33090
+        },
+        {
+          "path": "UI.lua",
+          "sha256": "b65606450c37215e6fa2ecaa1dc6d06b2c810a7ab60131ce43406ff3f82ccd57",
+          "size": 54452
+        }
+      ],
+      "folder": "CraftPlan",
+      "gameType": "forever",
+      "hash": "57c5cdd65b5f40d8c638b062de4d5be58999e6d912d8314eaacca428eff5fcaa",
+      "icon": "Interface\\Icons\\INV_Misc_Note_06",
+      "id": "CraftPlan",
+      "interface": 16001,
+      "notes": "Multiply a recipe: see every reagent for N crafts, understand what drives the price, find the best time to buy, compare selling with disenchanting, find the best affordable craft count, and see what each auction house visit cost against what it returns. Type /cp.",
+      "savedVariables": "CraftPlanDB",
+      "size": 685778,
+      "title": "CraftPlan",
+      "version": "1.21.0"
+    },
+    {
+      "author": "Antigravity",
+      "fileCount": 2,
+      "files": [
+        {
+          "path": "DisenchantWindow.lua",
+          "sha256": "2a581304daaada8c95d5827a2f18974924a53f2e3b52af07bec0d6365d7f7ecd",
+          "size": 24330
+        },
+        {
+          "path": "DisenchantWindow.toc",
+          "sha256": "5718edfc6b320acd730b517d49ab550eeaa2357025199d6652ad5676ebfc39bf",
+          "size": 300
+        }
+      ],
+      "folder": "DisenchantWindow",
+      "gameType": "",
+      "hash": "c3dfed893c3a97e17b72216d1714ed05e315abd2100b7106821ef68c3b9a35c9",
+      "icon": "",
+      "id": "DisenchantWindow",
+      "interface": 16001,
+      "notes": "Lists every disenchantable item in your bags and casts Disenchant on the one you pick. Type /dw to open it; right-drag its icon to move it.",
+      "savedVariables": "DisenchantWindowDB",
+      "size": 24630,
+      "title": "Disenchant Window",
+      "version": "1.0.1"
+    },
+    {
+      "author": "Assistant",
+      "fileCount": 3,
+      "files": [
+        {
+          "path": "EnchantingHelper.lua",
+          "sha256": "b8387735f17b62962ba2da6a53bf8b52552fd0af95f28109fb036ce9d9d492f5",
+          "size": 6262
+        },
+        {
+          "path": "EnchantingHelper.toc",
+          "sha256": "29b04a95eff6bde0f99f4f6a109d24cedc918d28808edebd457b2e364e7a2179",
+          "size": 350
+        },
+        {
+          "path": "README.md",
+          "sha256": "c2124e03723c1a71a3634cac94bf2d1c5ebbaec939d21ce0480b559f03e8bc3f",
+          "size": 1889
+        }
+      ],
+      "folder": "EnchantingHelper",
+      "gameType": "forever",
+      "hash": "7d46b98c969dbd31a7bc99e5e385e582a1ed788b1f479f1fedbe0b7615325a15",
+      "icon": "Interface\\Icons\\Trade_Enchanting",
+      "id": "EnchantingHelper",
+      "interface": 16001,
+      "notes": "Automatically accepts the \"replace this enchant?\" confirmation when applying a new enchant over an existing one.",
+      "savedVariables": "EnchantingHelperDB",
+      "size": 8501,
+      "title": "Enchanting Helper",
+      "version": "1.0.1"
+    },
+    {
+      "author": "Assistant",
+      "fileCount": 4,
+      "files": [
+        {
+          "path": "FastDeposit.lua",
+          "sha256": "a1d67bb8361144d84662a795956fede37375cc6095963e57434fd344ec3c58a5",
+          "size": 17311
+        },
+        {
+          "path": "FastMail.lua",
+          "sha256": "558481e2f6feed22b3141025edfe2563dd2e750822f5996c409f835bad3b0fd9",
+          "size": 33592
+        },
+        {
+          "path": "FastMail.toc",
+          "sha256": "78ac3cf5289ab9171ae4a53945677c67b3fb08396dedfe79cfd830676760d051",
+          "size": 197
+        },
+        {
+          "path": "FastTrade.lua",
+          "sha256": "0ed9cf7fdc9bd29935937ac4433a64b038ee5639a569efc939dc745ad566e301",
+          "size": 14849
+        }
+      ],
+      "folder": "FastMail",
+      "gameType": "",
+      "hash": "95f85b864c6e0024168de72d4ac9c054e8e657eb8682d6b60508383bf527fcd9",
+      "icon": "",
+      "id": "FastMail",
+      "interface": 16001,
+      "notes": "Quickly loot your mailbox and mail duplicate items (WoW: Forever).",
+      "savedVariables": "",
+      "size": 65949,
+      "title": "FastMail",
+      "version": "2.0"
+    },
+    {
+      "author": "Assistant",
+      "fileCount": 3,
+      "files": [
+        {
+          "path": "FishingBar.lua",
+          "sha256": "44a4f90e56e53cd7cdbdaafe54d9e5f21d204633f2b461e919fccffe6f31d166",
+          "size": 90318
+        },
+        {
+          "path": "FishingBar.toc",
+          "sha256": "a1f0af07e3493b885f9d990638d5fe04b2663318d4a466cadecf87e52e3ee0fd",
+          "size": 327
+        },
+        {
+          "path": "README.md",
+          "sha256": "da0b7ee5607447cabdb20489dbbbdfa7f3ab33d000a95ef349f3825935f039da",
+          "size": 5161
+        }
+      ],
+      "folder": "FishingBar",
+      "gameType": "forever",
+      "hash": "85317f31d46ad80dcd91f37b78f812dd4ed793b9cc0ac40a752a48a6b81feea1",
+      "icon": "Interface\\Icons\\Trade_Fishing",
+      "id": "FishingBar",
+      "interface": 16001,
+      "notes": "A small movable fishing toolbar: best pole, best lure, cast/reel, gear flyouts, and fishing/hooked animations.",
+      "savedVariables": "FishingBarDB",
+      "size": 95806,
+      "title": "Fishing Bar",
+      "version": "1.1.0"
+    },
+    {
+      "author": "Assistant",
+      "fileCount": 3,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "653fb9e9285ca587db888b9a465d9d13e04b9141631bace800e747a4a488367a",
+          "size": 563
+        },
+        {
+          "path": "Reload.lua",
+          "sha256": "64481dcf3d1b9925b72873812fae72eaa2d2c1581f10a59000831c66ef2a22af",
+          "size": 5505
+        },
+        {
+          "path": "Reload.toc",
+          "sha256": "67c94ee49e209a926ff2085c298bc481c8211326fa1455a4cfcfafe6542d2719",
+          "size": 283
+        }
+      ],
+      "folder": "Reload",
+      "gameType": "forever",
+      "hash": "4a929dcfdca4d3b8d00d0135ec3a22f70d561c29b9dd709dc71eb3f4280cfc15",
+      "icon": "Interface\\Buttons\\UI-RefreshButton",
+      "id": "Reload",
+      "interface": 16001,
+      "notes": "A tiny movable reload icon. Left-click reloads the UI; right-drag moves it.",
+      "savedVariables": "ReloadDB",
+      "size": 6351,
+      "title": "Reload",
+      "version": "1.0.0"
+    }
+  ],
+  "branch": "main",
+  "generated": "2026-12-09T07:54:57Z",
+  "generator": "ForeverAddons 1.0.0",
+  "name": "Forever Addons",
+  "repository": "https://github.com/hectorborges/ForeverAddons.git",
+  "schema": 1
+}
