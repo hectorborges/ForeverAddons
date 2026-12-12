@@ -254,13 +254,19 @@ function ProfitUI:Create()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(ProfitUI.recommendCeiling and "Most for your ceiling"
             or "Best batch at current prices", 1, 1, 1)
-        GameTooltip:AddLine(("You buy %d crafts for %s."):format(
+        GameTooltip:AddLine((batch.costBasis == "cash" and "You buy %d crafts for %s."
+            or "Materials for %d crafts are worth %s."):format(
             batch.crafts, ns.Market:Money(cost)), 0.85, 0.85, 0.85, true)
+        if batch.costBasis ~= "cash" then
+            GameTooltip:AddLine(("Cash needed: %s."):format(ns.Market:Money(batch.cashCost)),
+                0.85, 0.85, 0.85, true)
+        end
         GameTooltip:AddLine(("You sell %s for %s."):format(
             routeName, proceeds and ns.Market:Money(proceeds) or "-"), 0.85, 0.85, 0.85, true)
         if batch.crafts > 0 then
-            GameTooltip:AddLine(("That is %s per craft."):format(
-                ns.Market:Money(batch.profit / batch.crafts)), 0.85, 0.85, 0.85, true)
+            GameTooltip:AddLine(("Profit per craft: %s%s."):format(
+                batch.profit < 0 and "-" or "", ns.Market:Money(math.abs(batch.profit) / batch.crafts)),
+                0.85, 0.85, 0.85, true)
         end
         if batch.costBasis == "cash" then
             GameTooltip:AddLine("Owned materials are free: only the purchases count.",
@@ -269,6 +275,10 @@ function ProfitUI:Create()
         if batch.materialCap then
             GameTooltip:AddLine(("Listed, held and auctioned reagents support %d crafts."):format(
                 batch.materialCap), 0.75, 0.75, 0.75, true)
+        end
+        if batch.vendorEstimate then
+            GameTooltip:AddLine("Visit the merchant to confirm estimated supply prices.",
+                0.95, 0.75, 0.35, true)
         end
         if batch.materialPartial then
             GameTooltip:AddLine("Held inputs beyond the visible listings use the last reagent price.",
@@ -700,7 +710,8 @@ function ProfitUI:Refresh()
         -- value otherwise.  That keeps buy - sell - profit adding up.
         local cost = recommend.costBasis == "cash" and recommend.cashCost
             or recommend.fullCost
-        recBuyText:SetText(("You buy %d crafts for %s"):format(
+        recBuyText:SetText((recommend.costBasis == "cash" and "You buy %d crafts for %s"
+            or "Materials for %d crafts are worth %s"):format(
             recommend.crafts, ns.Market:Money(cost)))
         SetColor(recBuyText, COLOR_TEXT)
         recSellText:SetText(("You sell %s for %s"):format(
@@ -732,13 +743,14 @@ function ProfitUI:Refresh()
     subText:SetText(("x%d  -  makes %d  -  %d reagent%s"):format(
         bill.crafts or 1, bill.outputCount or 0, #bill.entries,
         #bill.entries == 1 and "" or "s"))
-    cutText:SetText(("%d%% AH cut"):format(math.floor(analysis.cut * 100 + 0.5)))
+    cutText:SetText(("%g%% AH cut"):format(analysis.cut * 100))
 
     local perCraft = (analysis.crafts or 0) > 0
         and analysis.fullCost / analysis.crafts or 0
     costText:SetText(("CURRENT PLAN (%d crafts):  SPEND %s  -  materials %s (%s each)"):format(
-        bill.crafts or 0, ns.Market:Money(analysis.cashCost),
-        ns.Market:Money(analysis.fullCost), ns.Market:Money(perCraft)))
+        bill.crafts or 0, analysis.cashCostComplete and ns.Market:Money(analysis.cashCost) or "?",
+        analysis.fullCostComplete and ns.Market:Money(analysis.fullCost) or "?",
+        analysis.fullCostComplete and ns.Market:Money(perCraft) or "?"))
 
     -- Sell -------------------------------------------------------------------
     if analysis.sell then
@@ -748,9 +760,10 @@ function ProfitUI:Refresh()
             local text = ("%s%s"):format(
                 analysis.sellProfit >= 0 and "+" or "-",
                 ns.Market:Money(math.abs(analysis.sellProfit)))
-            if analysis.costBasis ~= "cash" then
-                text = text .. ("  (%d%%)"):format(
-                    math.floor((analysis.sellMargin or 0) * 100 + 0.5))
+            -- The margin is over the cost it was measured against: the full
+            -- material cost, or the cash spent when owned materials are free.
+            if analysis.sellMargin then
+                text = text .. ("  (%d%%)"):format(math.floor(analysis.sellMargin * 100 + 0.5))
             end
             sellProfitText:SetText(text)
             SetColor(sellProfitText, analysis.sellProfit >= 0 and COLOR_GREEN or COLOR_RED)
@@ -774,9 +787,8 @@ function ProfitUI:Refresh()
             local text = ("%s%s"):format(
                 analysis.deProfit >= 0 and "+" or "-",
                 ns.Market:Money(math.abs(analysis.deProfit)))
-            if analysis.costBasis ~= "cash" then
-                text = text .. ("  (%d%%)"):format(
-                    math.floor((analysis.deMargin or 0) * 100 + 0.5))
+            if analysis.deMargin then
+                text = text .. ("  (%d%%)"):format(math.floor(analysis.deMargin * 100 + 0.5))
             end
             deProfitText:SetText(text)
             SetColor(deProfitText, analysis.deProfit >= 0 and COLOR_GREEN or COLOR_RED)
@@ -813,6 +825,9 @@ function ProfitUI:Refresh()
             end
         elseif est and est.info then
             source = source .. ("  -  iLvl %d"):format(est.info.itemLevel)
+        end
+        if est and est.salvageBoosted then
+            source = source .. "  -  with Arcane Salvager"
         end
         deSourceText:SetText(source)
         if est and (est.source == "table" or est.source == "legacy") then

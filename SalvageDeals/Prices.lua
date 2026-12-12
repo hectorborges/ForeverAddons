@@ -120,10 +120,31 @@ function Prices:Depth(itemID, quantity)
         if marginal then
             cost = cost + remaining * marginal
         end
-        filled = quantity
     end
     local average = (quantity > 0) and (cost / quantity) or record.low
     return cost, filled, average, thin
+end
+
+--- How many units of the ladder cost no more than `maxUnit` each, and what
+--- they total.  A quantity answer ("buy this many, no more"), not a price.
+-- @return units, cost
+function Prices:Affordable(itemID, maxUnit)
+    local record = self:Get(itemID)
+    if not record or not record.levels then return 0, 0 end
+    maxUnit = tonumber(maxUnit) or 0
+    if maxUnit <= 0 then return 0, 0 end
+
+    local units, cost = 0, 0
+    for _, level in ipairs(record.levels) do
+        local price = tonumber(level.price) or 0
+        local qty = tonumber(level.qty) or 0
+        if price > 0 and qty > 0 then
+            if price > maxUnit then break end   -- cheapest first
+            units = units + qty
+            cost = cost + qty * price
+        end
+    end
+    return units, cost
 end
 
 function Prices:Prune(force)
@@ -240,8 +261,9 @@ local function BuildLadder(entries, listings, units, cost)
             last.qty = last.qty + entry.qty
         elseif #levels < MAX_LEVELS then
             levels[#levels + 1] = { price = entry.price, qty = entry.qty }
-        elseif levels[#levels] then
-            levels[#levels].qty = levels[#levels].qty + entry.qty
+        else
+            -- Never sell the unrecorded tail at the last retained price.
+            break
         end
     end
 
@@ -251,6 +273,7 @@ local function BuildLadder(entries, listings, units, cost)
         units = units,
         listings = listings,
         levels = levels,
+        truncated = #levels == MAX_LEVELS and entries[#entries].price > levels[#levels].price,
         mean = (units > 0) and (cost / units) or nil,
     }
 end
@@ -268,12 +291,15 @@ local function parseCommodities(itemID, source)
     for index = 1, count do
         local result = ns.Safe(ah.GetCommoditySearchResultInfo, itemID, index)
         if result and (result.unitPrice or 0) > 0 and (result.quantity or 0) > 0
-            and not result.containsOwnerItem and not result.containsAccountItem then
-            local quantity = result.quantity
-            listings = listings + 1
-            units = units + quantity
-            cost = cost + result.unitPrice * quantity
-            entries[#entries + 1] = { price = result.unitPrice, qty = quantity }
+            and not result.containsAccountItem then
+            local own = tonumber(result.numOwnerItems) or (result.containsOwnerItem and result.quantity or 0)
+            local quantity = math.max(0, result.quantity - own)
+            if quantity > 0 then
+                listings = listings + 1
+                units = units + quantity
+                cost = cost + result.unitPrice * quantity
+                entries[#entries + 1] = { price = result.unitPrice, qty = quantity }
+            end
         end
     end
     if listings == 0 then return nil, "no_listings" end
@@ -301,10 +327,7 @@ local function parseItemAuctions(itemKey, itemID, source)
             -- that price.  Reading the buyout as a stack total and dividing by
             -- the quantity is what turned a stack of 83 Copper Rods (28c each,
             -- and any vendor pays 24c) into 0.34c each, and a 20 x Ornate
-            -- Spyglass listing at 38s each into 1s 90c - which is how a recipe
-            -- that costs 70s came out at 33s and looked profitable.  A vendor
-            -- price is a hard floor on what a listing can ask, so when the two
-            -- readings disagree the per-unit one is the honest one.
+            -- Spyglass listing at 38s each into 1s 90c.
             local unit = tonumber(result.unitPrice)
             if not unit or unit <= 0 then unit = buyout end
             if quantity > 0 and unit > 0 then
@@ -568,7 +591,7 @@ function Prices:Enqueue(itemIDs, mode)
         ns:Notify("This client does not expose the auction house search API.", "error")
         return false
     end
-    if scan.running and mode == "replace" then
+    if (ns.FastScan and ns.FastScan:IsRunning()) or (scan.running and mode == "replace") then
         ns:Notify("A scan is already running - let it finish or press Stop.", "warn")
         return false
     end
@@ -612,6 +635,10 @@ end
 --- Price everything the current ranking needs: materials first (they drive the
 --- cost), then the disenchant materials that are not already materials.
 function Prices:ScanAll(onlyMissing)
+    if self:IsScanning() then
+        ns:Notify("A scan is already running - let it finish or press Stop.", "warn")
+        return false
+    end
     local ids = ns.Catalog:PricePlan(onlyMissing)
 
     -- A browse pass prices everything at once, but it costs a fixed sweep of
@@ -619,7 +646,7 @@ function Prices:ScanAll(onlyMissing)
     -- items (and not twice in a row when the point is to fill in gaps).
     local fast = ns.FastScan
     if fast and fast:Available() and ns:Settings().fastScan ~= false
-        and #ids >= 60 and not fast:RecentlyBrowsed() then
+        and #ids >= 60 and (#ids > 200 or not fast:RecentlyBrowsed()) then
         if fast:Start(ids) then return true end
     end
     return self:Enqueue(ids, "replace")
@@ -629,8 +656,14 @@ function Prices:ScanVisible()
     local ids = {}
     if ns.Model then
         for _, row in ipairs(ns.Model:Visible()) do
-            for _, reagent in ipairs(row.recipe.reagents) do
-                ids[#ids + 1] = reagent.itemID
+            ids[#ids + 1] = row.itemID
+            if row.kind ~= "buy" then
+                for _, slot in ipairs(row.recipe.reagents) do
+                    for _, id in ipairs(slot.ids) do ids[#ids + 1] = id end
+                end
+            end
+            if ns.Model:View() ~= "vendor" and row.de then
+                for _, line in ipairs(row.de.rows) do ids[#ids + 1] = line.itemID end
             end
         end
     end
@@ -667,21 +700,22 @@ local function onResults(source, payload, itemKey)
     local key = itemKey
     if not key and ah.MakeItemKey then key = ns.Safe(ah.MakeItemKey, itemID) end
 
+    -- The other search type can still have cached rows for this ID.
     local record
-    local commodityCount = (ah.GetNumCommoditySearchResults and ns.Safe(ah.GetNumCommoditySearchResults, itemID)) or 0
-    local itemCount = (key and ah.GetNumItemSearchResults and ns.Safe(ah.GetNumItemSearchResults, key)) or 0
-
-    if commodityCount > 0 then
-        record = parseCommodities(itemID, source)
-    elseif itemCount > 0 then
-        record = parseItemAuctions(key, itemID, source)
-    else
-        record = parseCommodities(itemID, source)
-        if not record then record = parseItemAuctions(key, itemID, source) end
-    end
+    if itemKey then record = parseItemAuctions(key, itemID, source)
+    else record = parseCommodities(itemID, source) end
 
     if not record then
-        if isActive then fail("no_result") end
+        -- A complete answer with no buyable rows supersedes an old quote.
+        local complete = itemKey and ns.Safe(ah.HasFullItemSearchResults, itemKey)
+            or (not itemKey and ns.Safe(ah.HasFullCommoditySearchResults, itemID))
+        if isActive and complete then
+            Prices:Book()[itemID] = nil
+            ns.Events:Fire(ns.EVENT.PRICES_UPDATED, itemID)
+            fail("no_listings")
+        elseif isActive then
+            fail("no_result")
+        end
         return
     end
 
@@ -689,15 +723,15 @@ local function onResults(source, payload, itemKey)
         if not record.complete and active.more < MAX_MORE then
             active.more = active.more + 1
             local moreOk
-            if commodityCount > 0 and ah.RequestMoreCommoditySearchResults then
+            if not itemKey and ah.RequestMoreCommoditySearchResults then
                 moreOk = pcall(ah.RequestMoreCommoditySearchResults, itemID)
-            elseif itemCount > 0 and key and ah.RequestMoreItemSearchResults then
+            elseif itemKey and ah.RequestMoreItemSearchResults then
                 moreOk = pcall(ah.RequestMoreItemSearchResults, key)
             end
             if moreOk then
-                local token, pendingID = active.token, active.itemID
+                local token, pendingID, page = active.token, active.itemID, active.more
                 C_Timer.After(1.2, function()
-                    if active and active.token == token and active.itemID == pendingID then
+                    if active and active.token == token and active.itemID == pendingID and active.more == page then
                         finalize(pendingID, record, source)
                     end
                 end)

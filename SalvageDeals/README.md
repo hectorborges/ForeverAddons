@@ -134,22 +134,19 @@ client reports the buyout as *the price of one item* together with how many are
 on offer at that price, so a listing of 20 × Ornate Spyglass at 38s each comes
 back as "20 available, 38s". Reading that buyout as a stack total and dividing
 it by the quantity is what once turned 38s into 1s 90c — and a stack of 83
-Copper Rods, 28c each with a 24c vendor price, into 0.34c each. Because a vendor
-price is a hard floor under any listing, a stack total that lands below it is
-the sign the field was misread; the price book is versioned, so a book written
-by an older build is dropped and rebuilt rather than trusted.
+Copper Rods, 28c each with a 24c vendor price, into 0.34c each. The book
+keeps up to 40 distinct price levels. Quantities beyond that cap do not
+count toward the supply quoted at the last stored price.
 
 ## Scanning
 
 Prices can only be read while the auction house is open. Press **Scan prices**.
 
-### Slices of the auction house, not 552 searches
+### How the fast scan works
 
-The obvious way to price a book is to ask the auction house about each material
-in turn — which is what the client throttles to roughly one search a second, so
-552 materials cannot be faster than several minutes. So the scan uses the other
-door the client offers: **the browse query** the Buy tab itself uses, with
-`RequestMoreBrowseResults` for the next page.
+The price list includes reagents, disenchant materials and eligible finished
+items when Buy rows are enabled. The fast scan uses the Buy tab's browse
+query and asks for categories containing crafting materials first.
 
 It does *not* ask for the whole auction house at once. The client builds and
 sorts the entire result list before showing the first page, so a single
@@ -162,17 +159,14 @@ a short pause between slices so the frame catches up. A slice that turns out to
 be huge is cut off at a fixed row budget and the rest of it is left to the exact
 scan.
 
-Two things make that safe:
-
-* **The pass is only trusted for what it saw.** Anything the catalogue needs but
-  the sweep did not find is handed straight to the exact search, which then runs
-  over that short list. A complete sweep also drops the old price of a material
-  that is no longer listed, so a delisted item cannot keep ranking a deal.
-* **The price field is read the realm's way.** Browse rows carry a price and a
-  quantity, and depending on the realm that price is either the lot or one item.
-  The vendor price settles it — no listing sits below what a vendor pays, so if
-  reading a row as a lot puts it under the item's vendor value, the realm means
-  per item. That vote is taken across the whole pass, not one row.
+* **Missing listings.** A complete sweep with good coverage removes old
+  quotes for missing items. Exact searches check gaps. When more than 200
+  items are missing, the automatic follow-up checks materials and any
+  remaining cached prices. Use `/sd scan full` to check every eligible output.
+* **Browse prices.** The summary gives a minimum unit price and total supply.
+  Only some of those units may sell at the minimum. Confirm large purchases
+  with an exact search. For a bare buyout with no unit field the scan tries
+  the lot price first and uses the vendor value as a fallback check.
 
 If the auction house never answers a browse query (some builds reject an empty
 search), the scan notices within a few seconds and falls back to the exact
@@ -180,8 +174,7 @@ one-search-per-material sweep on its own. `/sd scan full` asks for that exact
 sweep directly, and turning **fast scan** off (`/sd fast off`) keeps every price
 on it.
 
-* the first scan prices every material in the catalogue (552 items — one browse
-  sweep, or the exact sweep if the client refuses it);
+* the first scan walks the current price list;
 * after that, **Scan prices** only refreshes what is missing or older than six
   hours, so a routine visit takes seconds;
 * `/sd scan all` re-prices everything; `/sd scan full` does it the slow, exact
@@ -211,6 +204,23 @@ the age of the oldest price behind a row is always shown.
   margin, and a confidence dot: green = fresh prices and an agreed disenchant
   bracket, amber = an estimate somewhere (thin market, stale price, disputed
   bracket), red = a price is missing.
+* **BEST** multiplies profit by the absolute margin so losses stay negative.
+  The best positive score on screen sets the scale at `100`.
+* **Price ceiling** rounds the net value down to whole copper. The craft
+  ceiling covers materials for one craft, including every item it produces.
+  The buy ceiling applies to one finished item. A browse summary only gives
+  an upper bound on how many units are available below that price.
+* **KIND — `Craft` or `Buy`** — the same item appears twice when the auction
+  house is also selling it: once for making it and once for **buying it
+  outright** and breaking that down. The `Buy` row costs what one of them costs
+  on the auction house instead of what its materials cost, and its profit and
+  margin follow from that price, so the pair answers "make it or buy it?"
+  directly. An item with no auction price gets no `Buy` row (there is nothing to
+  buy). `/sd buys off` hides them; `/sd buys on` brings them back. The price
+  scan asks for the crafted items as well as the reagents, which is what makes
+  the `Buy` side possible at all, and a `Buy` row is not a recipe row: *Recipes
+  I know* and *Released only* do not hide it, because flipping an item does not
+  need the recipe that makes it.
 * **Sorting** — click any column header. Profit is the default; margin answers
   "what is the best use of 100g".
 * **Arcane Salvager** — a tick box under the filters, on by default. On a
@@ -228,6 +238,13 @@ the age of the oldest price behind a row is always shown.
   value is measured, and buttons that search the item or all of its materials in
   Auctionator (or the auction house search box). The panel grows with the
   recipe: a craft with eight materials shows eight rows, never a "(+4 more)".
+* **Buy from the panel (buy rows)** — with a `Buy` row selected, the detail
+  panel's leftmost button reads `Buy x12` (as many as are listed under the stop
+  price, at least one, capped at 40). It is the same two-click purchase the
+  material rows use: the first click prices the item at the auction house and
+  the button turns into `Confirm buy x12`, the second click buys inside that
+  click. Red while looking, green once it went through, `Retry` when the
+  auction house said no, `Open search` when only multi-item lots are listed.
 * **Click a material to buy it** — the first click prices that material (a
   commodity quote, or the cheapest single-item auction), the second click buys
   it, still inside the click because this client only allows a bid from a real
@@ -276,11 +293,13 @@ auction house frame.
 | `/sd` | show or hide the window |
 | `/sd scan` | price missing/stale materials (auction house open) |
 | `/sd scan all` | price everything again (browse sweep) |
-| `/sd scan full` | price everything with one exact search per material |
+| `/sd scan full` | run an exact search for each item in the current price list |
 | `/sd fast on\|off` | use the browse sweep for full scans (default on) |
 | `/sd stop` | stop a running scan |
 | `/sd view salvage\|vendor` | disenchant ranking or craft-to-vendor ranking |
-| `/sd sort profit\|margin\|value\|cost\|floor\|itemlevel\|name` | change the ranking |
+| `/sd sort profit\|margin\|value\|cost\|floor\|itemlevel\|name\|kind` | change the ranking |
+| `/sd buys on\|off` | rank buying the item outright beside making it (default on) |
+| `/sd why <item>` | why a row is (not) in the list, with its cost, break-even and the filter that hid it |
 | `/sd margin 10` | minimum margin on material cost (0 shows everything) |
 | `/sd cut 5` | auction house cut used in the estimate |
 | `/sd epics one\|classic` | epic iLvl 61+ disenchant count (one crystal here) |
@@ -350,4 +369,4 @@ python tests/run_tests.py
 ```
 
 Requires `lupa` (`pip install lupa`). The suite loads a mock Forever client,
-then every file in the `.toc` in order, then 211 assertions.
+then every file in the `.toc` in order, then the assertions in `tests/test_suite.lua`.

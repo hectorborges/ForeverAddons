@@ -48,10 +48,12 @@ local COLUMNS = {
     { key = "rank",   label = "#",          width = 26,  align = "LEFT" },
     { key = "item",   label = "CRAFTED ITEM", width = 250, align = "LEFT", sort = "name" },
     { key = "prof",   label = "PROFESSION", width = 104, align = "LEFT" },
+    { key = "kind",   label = "KIND",       width = 46,  align = "LEFT", sort = "kind" },
     { key = "cost",   label = "COST",       width = 86,  align = "RIGHT", sort = "cost" },
     { key = "value",  label = "DE VALUE",   width = 88,  align = "RIGHT", sort = "value" },
     { key = "profit", label = "PROFIT",     width = 98,  align = "RIGHT", sort = "profit" },
     { key = "margin", label = "MARGIN",     width = 74,  align = "RIGHT", sort = "margin" },
+    { key = "best",   label = "BEST",       width = 50,  align = "RIGHT", sort = "best" },
     { key = "dot",    label = "",           width = 14,  align = "LEFT" },
 }
 
@@ -218,6 +220,8 @@ local function CreateRow(parent)
 
     row.prof = Theme.Label(row, "", Theme.font.body, C.textDim)
 
+    row.kind = Theme.Label(row, "", Theme.font.body, C.textDim)
+
     row.cost = Theme.Label(row, "", Theme.font.body, C.text)
     row.cost:SetJustifyH("RIGHT")
 
@@ -233,6 +237,9 @@ local function CreateRow(parent)
 
     row.margin = Theme.Label(row, "", Theme.font.body, C.textDim)
     row.margin:SetJustifyH("RIGHT")
+
+    row.best = Theme.Label(row, "", Theme.font.body, C.textDim)
+    row.best:SetJustifyH("RIGHT")
 
     row.dot = row:CreateTexture(nil, "ARTWORK")
     row.dot:SetSize(6, 6)
@@ -321,6 +328,10 @@ function UI:LayoutRow(row, width, positions)
     row.prof:SetPoint("LEFT", row, "LEFT", positions.prof.x, 0)
     row.prof:SetWidth(positions.prof.width - 4)
 
+    row.kind:ClearAllPoints()
+    row.kind:SetPoint("LEFT", row, "LEFT", positions.kind.x, 0)
+    row.kind:SetWidth(positions.kind.width - 4)
+
     row.cost:ClearAllPoints()
     row.cost:SetPoint("RIGHT", row, "LEFT", positions.cost.x + positions.cost.width - 6, 0)
     row.cost:SetWidth(positions.cost.width)
@@ -339,6 +350,10 @@ function UI:LayoutRow(row, width, positions)
     row.margin:ClearAllPoints()
     row.margin:SetPoint("RIGHT", row, "LEFT", positions.margin.x + positions.margin.width - 2, 0)
     row.margin:SetWidth(positions.margin.width)
+
+    row.best:ClearAllPoints()
+    row.best:SetPoint("RIGHT", row, "LEFT", positions.best.x + positions.best.width - 2, 0)
+    row.best:SetWidth(positions.best.width)
 
     row.dot:ClearAllPoints()
     row.dot:SetPoint("LEFT", row, "LEFT", positions.dot.x + 4, 0)
@@ -367,6 +382,10 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
     row.name:SetTextColor(r, g, b)
 
     row.prof:SetText(SHORT_PROFESSION[entry.profession] or entry.profession or "")
+
+    local buying = entry.kind == "buy"
+    row.kind:SetText(buying and "Buy" or "Craft")
+    row.kind:SetTextColor(Theme.RGBA(buying and C.goldDim or C.textFaint))
 
     row.cost:SetText(ns.Money(entry.cost))
     row.cost:SetTextColor(Theme.RGBA(entry.costComplete and C.text or C.amber))
@@ -403,6 +422,18 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
         row.margin:SetTextColor(Theme.RGBA(C.textFaint))
     end
 
+    -- BEST: profit times margin, as a score out of the best row on screen, so
+    -- the column compares the rows you are actually looking at.
+    if entry.best and self.maxBest and self.maxBest > 0 then
+        local score = ns.Clamp(entry.best / self.maxBest, 0, 1)
+        row.best:SetText(tostring(math.floor(score * 100 + 0.5)))
+        local color = (score >= 0.75 and C.green) or (score >= 0.40 and C.gold) or C.textDim
+        row.best:SetTextColor(Theme.RGBA(color))
+    else
+        row.best:SetText("-")
+        row.best:SetTextColor(Theme.RGBA(C.textFaint))
+    end
+
     row.dot:SetColorTexture(Theme.RGBA(CONFIDENCE_COLOR[entry.confidence or 1] or C.amber))
 
     if self.selectedEntry ~= nil and row.row == self.selectedEntry then
@@ -425,14 +456,46 @@ function UI:ShowRowTooltip(row)
     local lines = {}
     local function add(text, color, gap) lines[#lines + 1] = { text = text, color = color, gap = gap } end
 
-    add(("%s  ·  iLvl %d"):format(entry.profession or "?", entry.itemLevel or 0), C.textDim)
+    if entry.kind == "buy" then
+        add(("Bought at the auction house  ·  iLvl %d"):format(entry.itemLevel or 0), C.textDim)
+    else
+        add(("%s  ·  iLvl %d"):format(entry.profession or "?", entry.itemLevel or 0), C.textDim)
+    end
     if entry.made and entry.made > 1 then
         add(("makes %s per craft"):format(entry.made), C.textDim)
     end
     add(" ", C.text, 6)
 
     add(("Cost   %s"):format(ns.MoneyExact(entry.cost)), C.text)
+    if entry.breakEven and entry.breakEven > 0 then
+        local floor = entry.marginFloor or 0
+        if entry.stopPrice and floor > 0 then
+            add(("Stop buying over   %s   (%d%% margin)"):format(
+                ns.MoneyExact(entry.stopPrice), ns.Round(floor * 100)), C.goldBright)
+            add(("    break-even   %s"):format(ns.MoneyExact(entry.breakEven)), C.textFaint, 11)
+        else
+            add(("Do not pay over   %s"):format(ns.MoneyExact(entry.breakEven)), C.goldDim)
+            add("    no margin floor set - /sd margin 10 to hold one", C.textFaint, 11)
+        end
+        if entry.made > 1 and entry.buyLimit then
+            add(("    Buy limit per item   %s"):format(ns.MoneyExact(entry.buyLimit)), C.goldDim)
+        end
+        if (entry.affordUnits or 0) > 0 then
+            local book = ns.Prices:Get(entry.itemID)
+            if book and book.summary then
+                add(("    Up to %d listed. Check exact prices before buying."):format(
+                    entry.affordUnits), C.amber, 11)
+            else
+                add(("    %d listed at or below that   %s"):format(
+                    entry.affordUnits, ns.Money(entry.affordCost or 0)), C.textFaint, 11)
+            end
+        end
+    end
+    if entry.kind == "buy" then
+        add("    one, at the auction house price", C.textDim, 11)
+    end
     for index, line in ipairs(entry.reagentLines) do
+        if entry.kind == "buy" then break end
         if index > 4 then
             add(("    + %d more materials"):format(#entry.reagentLines - 4), C.textFaint, 11)
             break
@@ -452,11 +515,11 @@ function UI:ShowRowTooltip(row)
         end
     elseif entry.deNet then
         local cut = ns:Settings().cut or ns.DEFAULT_CUT
-        add(("Disenchant   %s net  (after %d%% auction house cut)"):format(
-            ns.MoneyExact(entry.deNet), ns.Round(cut * 100)), C.text)
+        add(("Disenchant   %s net  (after %g%% auction house cut)"):format(
+            ns.MoneyExact(entry.deNet), cut * 100), C.text)
         if entry.salvager then
-            add(("    includes the Arcane Salvager (+%d%% dust and essence on greens)"):format(
-                ns.Round((entry.salvagerBonus or 0.5) * 100)), C.textFaint, 11)
+            add(("    Arcane Salvager (%g%% chance of one extra dust or essence)"):format(
+                (entry.salvagerBonus or 0.5) * 100), C.textFaint, 11)
         end
         for index, line in ipairs(entry.de.rows or {}) do
             if index > 3 then break end
@@ -494,7 +557,10 @@ function UI:ShowRowTooltip(row)
     if entry.flags.thin then
         add("A listing too thin to cover the recipe - the cost is an estimate.", C.amber, 11)
     end
-    if entry.flags.dePartial then
+    if entry.flags.summary then
+        add("Browse shows the lowest price only. Scan this recipe to verify the quantity.", C.amber, 11)
+    end
+    if entry.flags.dePartial and ns:Settings().view ~= "vendor" then
         add("Some disenchant material has no price yet.", C.amber, 11)
     end
     if entry.priceAge and entry.priceAge > 0 then
@@ -759,7 +825,7 @@ local function CreateMainFrame()
         local bonus = tonumber(ns:Settings().salvagerBonus) or 0.5
         tip:SetText("Arcane Salvager", 1, 0.82, 0.4)
         tip:AddLine("Greens only. When dust or essence drops, it has a chance to drop one more unit; the ranking counts that extra material as value. Shards, and blue or purple items, are unaffected.", 1, 1, 1, true)
-        tip:AddLine(("Chance used: %d%%. /sd salvager bonus <pct> changes it."):format(ns.Round(bonus * 100)), 0.8, 0.8, 0.8, true)
+        tip:AddLine(("Chance used: %g%%. /sd salvager bonus <pct> changes it."):format(bonus * 100), 0.8, 0.8, 0.8, true)
         tip:AddLine("Turn it off to rank greens without the buff.", 0.8, 0.8, 0.8, true)
     end
     sidebar.salvagerCheck = salvager
@@ -1146,19 +1212,34 @@ function UI:LayoutRows()
     end
 end
 
+--- How many to buy from the detail panel: as many as are listed under the stop
+--- price (at least one), capped so one click is not a shopping spree.
+function UI:BuyQuantity(entry)
+    if not entry then return 1 end
+    local room = math.floor(tonumber(entry.affordUnits) or 0)
+    if room < 1 then room = 1 end
+    return math.min(room, 40)
+end
+
 function UI:RefreshRows()
     local rows = ns.Model:Visible()
-    local maxProfit = 0
+    local maxProfit, maxBest = 0, 0
     for index, entry in ipairs(rows) do
         entry.rank = index
         if entry.profit and entry.profit > maxProfit then maxProfit = entry.profit end
+        if entry.best and entry.best > maxBest then maxBest = entry.best end
     end
     self.entries = rows
     self.maxProfit = maxProfit
+    self.maxBest = maxBest
 
     -- The model builds fresh row tables on every rebuild, so the selection is
     -- resolved again by recipe id instead of holding a stale table.
-    if self.selectedRecipeID then
+    if self.selectedKey then
+        self.selectedEntry = ns.Model:RowByKey(self.selectedKey)
+        if not self.selectedEntry then self.selectedKey = nil end
+    end
+    if not self.selectedEntry and self.selectedRecipeID then
         self.selectedEntry = ns.Model:Row(self.selectedRecipeID)
         if not self.selectedEntry then self.selectedRecipeID = nil end
     end
@@ -1181,7 +1262,7 @@ function UI:RefreshHeader()
     local header = self.frame.header
 
     local priced, reagents = ns.Prices:Coverage()
-    header.coverage:SetText(("%s crafts  ·  %d/%d priced"):format(
+    header.coverage:SetText(("%s deals  ·  %d/%d priced"):format(
         ns:Comma(counts.total or 0), priced, reagents))
 
     if counts.profitable and counts.profitable > 0 then
@@ -1280,15 +1361,15 @@ function UI:RefreshSidebar()
     sidebar.toggleThin:SetActive(settings.hideThin)
 
     local bonus = tonumber(settings.salvagerBonus) or 0.5
-    sidebar.salvagerCheck:SetLabel(("Arcane Salvager +%d%%"):format(ns.Round(bonus * 100)))
+    sidebar.salvagerCheck:SetLabel(("Arcane Salvager %g%%"):format(bonus * 100))
     sidebar.salvagerCheck:SetChecked(settings.salvager ~= false)
 
     if (settings.minProfit or 0) > 0 then
-        sidebar.minBox.box:SetText(ns.Money(settings.minProfit):gsub("%s", ""))
+        sidebar.minBox.box:SetText((ns.MoneyExact(settings.minProfit):gsub("%s", "")))
         sidebar.minBox.hint:Hide()
     end
     if (settings.maxCost or 0) > 0 then
-        sidebar.maxBox.box:SetText(ns.Money(settings.maxCost):gsub("%s", ""))
+        sidebar.maxBox.box:SetText((ns.MoneyExact(settings.maxCost):gsub("%s", "")))
         sidebar.maxBox.hint:Hide()
     end
 
@@ -1331,7 +1412,7 @@ function UI:RefreshFooter()
 
     local floorBits = {}
     if (settings.minMargin or 0) > 0 then
-        floorBits[#floorBits + 1] = ("margin >= %d%%"):format(ns.Round(settings.minMargin * 100))
+        floorBits[#floorBits + 1] = ("margin >= %g%%"):format(settings.minMargin * 100)
     end
     if (settings.minProfit or 0) > 0 then
         floorBits[#floorBits + 1] = ("profit >= " .. ns.Money(settings.minProfit))
@@ -1350,7 +1431,7 @@ function UI:RefreshFooter()
 
     if self.frame.status and (self.frame.status:GetText() or "") == "" then
         if counts.visible and counts.visible > 0 then
-            self:SetStatus(("%d crafts ranked  ·  %s to buy every one"):format(
+            self:SetStatus(("%d deals ranked  ·  %s to buy every one"):format(
                 counts.visible, ns.Money(counts.capital or 0)), "info")
         else
             self:SetStatus("Nothing matches the filters.", "info")
@@ -1406,7 +1487,9 @@ function UI:RefreshDetail()
     detail.rightHeader:Show()
 
     local r, g, b = ns.QualityColor(entry.quality)
-    detail.summary:SetText(("%s  ·  %s"):format(entry.name, entry.profession or ""))
+    detail.summary:SetText(entry.kind == "buy"
+        and ("%s  ·  buy it instead of making it"):format(entry.name)
+        or ("%s  ·  %s"):format(entry.name, entry.profession or ""))
     detail.summary:SetTextColor(r, g, b)
 
     local width = math.max(400, detail:GetWidth() or 400)
@@ -1561,7 +1644,7 @@ function UI:RefreshDetail()
         line.amount:SetPoint("LEFT", rightAmountX, 0)
         line.amount:SetWidth(40)
         if result.chance and result.chance < 99.9 and not result.measured then
-            line.chance:SetText(("%.0f%%"):format(result.chance))
+            line.chance:SetText(("%g%%"):format(result.chance))
         else
             line.chance:SetText("")
         end
@@ -1588,7 +1671,7 @@ function UI:RefreshDetail()
         end
         line.tipLines[#line.tipLines + 1] = ("%.2f per disenchant%s."):format(
             result.perCast,
-            (result.chance and result.chance < 99.9) and (" (%.0f%% chance)"):format(result.chance) or "")
+            (result.chance and result.chance < 99.9) and (" (%g%% chance)"):format(result.chance) or "")
         if result.unit then
             line.tipLines[#line.tipLines + 1] = ("Worth %s per disenchant."):format(ns.Money(result.value))
         end
@@ -1634,6 +1717,10 @@ function UI:RefreshDetail()
         totalText = totalText .. ("  ·  salvager +%d%%"):format(
             ns.Round((entry.salvagerBonus or 0.5) * 100))
     end
+    if entry.stopPrice and entry.stopPrice > 0 then
+        totalText = totalText .. ("  ·  stop at %s (%d%% floor)"):format(
+            ns.Money(entry.stopPrice), ns.Round((entry.marginFloor or 0) * 100))
+    end
     totalText = totalText .. ("  ·  prices %s"):format(ns.Age(age))
     if entry.inGame == false then
         totalText = totalText .. (entry.sodOnly and "  ·  Season of Discovery only" or "  ·  not released here")
@@ -1642,6 +1729,15 @@ function UI:RefreshDetail()
     detail.footer:SetTextColor(Theme.RGBA((entry.profit or 0) >= 0 and C.greenDim or C.red))
 
     -- Actions
+    if not detail.buyItem then
+        local buyItem = Theme.Button(detail.actions, "Buy", 116, 20)
+        buyItem:SetScript("OnClick", function()
+            local entry = UI.selectedEntry
+            if not entry or not ns.Purchase then return end
+            ns.Purchase:Click(entry.itemID, UI:BuyQuantity(entry))
+        end)
+        detail.buyItem = buyItem
+    end
     if not detail.searchItem then
         local searchItem = Theme.Button(detail.actions, "Search item", 92, 20)
         searchItem:SetScript("OnClick", function()
@@ -1655,13 +1751,41 @@ function UI:RefreshDetail()
         end)
         detail.searchMats = searchMats
     end
+    -- Only a buy row has something to buy here; the buy button carries the
+    -- two-click state the material rows use.
+    local buying = entry.kind == "buy"
+    detail.buyItem:SetShown(buying)
+    local offset = 0
+    if buying then
+        local quantity = self:BuyQuantity(entry)
+        local phase = ns.Purchase and ns.Purchase:State(entry.itemID) or nil
+        local label
+        if phase == "looking" then
+            label = "Pricing..."
+        elseif phase == "ready" then
+            label = ("Confirm buy x%d"):format(quantity)
+        elseif phase == "bought" then
+            label = ("Bought x%d"):format(quantity)
+        elseif phase == "lot" then
+            label = "Open search"
+        elseif phase == "failed" then
+            label = ("Retry x%d"):format(quantity)
+        else
+            label = ("Buy x%d"):format(quantity)
+        end
+        detail.buyItem:SetText(label)
+        detail.buyItem:ClearAllPoints()
+        detail.buyItem:SetPoint("LEFT", 0, 0)
+        offset = 122
+    end
+
     detail.actions:ClearAllPoints()
     detail.actions:SetPoint("BOTTOMRIGHT", -2, 3)
     detail.searchItem:ClearAllPoints()
-    detail.searchItem:SetPoint("LEFT", 0, 0)
+    detail.searchItem:SetPoint("LEFT", offset, 0)
     detail.searchMats:ClearAllPoints()
     detail.searchMats:SetPoint("LEFT", detail.searchItem, "RIGHT", 6, 0)
-    detail.actions:SetWidth(214)
+    detail.actions:SetWidth(offset + 214)
     detail.actions:SetHeight(22)
 end
 
@@ -1671,6 +1795,7 @@ end
 
 function UI:SelectRow(entry)
     self.selectedEntry = entry
+    self.selectedKey = entry and entry.key or nil
     self.selectedRecipeID = entry and entry.recipe and entry.recipe.recipeID or nil
     for _, row in ipairs(self.rowPool or {}) do
         if row.row == entry then row.accent:Show() else row.accent:Hide() end
@@ -1855,6 +1980,8 @@ local function PrintHelp()
     ns:Print("|cffd8b25c/sd|r - show or hide the window")
     ns:Print("|cffd8b25c/sd scan|r - price every material (auction house must be open)")
     ns:Print("|cffd8b25c/sd scan all|full|r - re-price everything, fast or one search at a time")
+    ns:Print("|cffd8b25c/sd buys on|off|r - rank buying the item outright beside making it (default on)")
+    ns:Print("|cffd8b25c/sd why <item>|r - explain why a row is not in the list, and its price ceiling")
     ns:Print("|cffd8b25c/sd stop|r - stop a running scan")
     ns:Print("|cffd8b25c/sd sort profit|margin|value|cost|floor|itemlevel|name|r")
     ns:Print("|cffd8b25c/sd view salvage|vendor|r - disenchant ranking or craft->vendor ranking")
@@ -1911,10 +2038,69 @@ local function HandleSlash(input)
             ns:SetSetting("salvagerBonus", value / 100)
         end
         local settings = ns:Settings()
-        ns:Print(("the Arcane Salvager buff is %s, +%d%% dust and essence on greens%s - /sd salvager on|off, /sd salvager bonus <pct>"):format(
+        ns:Print(("the Arcane Salvager buff is %s, %g%% chance of one extra dust or essence on greens%s - /sd salvager on|off, /sd salvager bonus <pct>"):format(
             settings.salvager ~= false and "counted" or "ignored",
-            math.floor(((tonumber(settings.salvagerBonus) or 0.5) * 100) + 0.5),
+            (tonumber(settings.salvagerBonus) or 0.5) * 100,
             settings.salvager ~= false and "" or " (the bonus above only applies when it is counted)"))
+    elseif command == "why" then
+        local needle = lower(rest or "")
+        if needle == "" then
+            ns:Print("usage: /sd why <item name> - why is this row not in the list?")
+            return
+        end
+        local settings = ns:Settings()
+        local shown = 0
+        for _, record in ipairs(ns.Catalog:Records()) do
+            local item = ns:Item(record.itemID)
+            local name = item and item.name or ""
+            if name ~= "" and lower(name):find(needle, 1, true) then
+                shown = shown + 1
+                local row = ns.Model:Row(record.recipeID)
+                ns:Print(("|cffd8b25c%s|r  (item %d, recipe %d, %s)"):format(
+                    name, record.itemID, record.recipeID, tostring(record.profession)))
+                if not row then
+                    ns:Print("  the row was not built: no disenchant table and no vendor value, or no item data.")
+                else
+                    ns:Print(("  cost %s   %s %s   profit %s   margin %s"):format(
+                        row.flags.unpriced and "?" or ns.Money(row.cost),
+                        settings.view == "vendor" and "vendor" or "DE net",
+                        row.value and ns.Money(row.value) or "?",
+                        row.profit and ns.MoneySigned(row.profit) or "?",
+                        row.margin and ns.Percent(row.margin) or "?"))
+                    ns:Print(("  break-even %s   prices %s old"):format(
+                        row.breakEven and ns.Money(row.breakEven) or "?",
+                        ns.Age(row.priceAge or 0)))
+                    local reasons = ns.Model.WhyExcluded(row, settings)
+                    if #reasons == 0 then
+                        ns:Print("  |cff6be88cin the list with the current filters.|r")
+                    else
+                        for _, reason in ipairs(reasons) do
+                            ns:Print("  |cffff6b61hidden:|r " .. reason)
+                        end
+                        ns:Print("  (/sd why uses the filters as they are now; /sd margin 0 and /sd buys on widen them.)")
+                    end
+                end
+                local buy = ns.Model:RowByKey("buy:" .. tostring(record.itemID))
+                if buy then
+                    ns:Print(("  buy row: cost %s, profit %s"):format(
+                        ns.Money(buy.cost), buy.profit and ns.MoneySigned(buy.profit) or "?"))
+                else
+                    ns:Print("  no buy row: no auction price for the item (scan, then try again).")
+                end
+                if shown >= 5 then break end
+            end
+        end
+        if shown == 0 then
+            ns:Print(("nothing in the catalogue matches \"%s\"."):format(rest))
+        end
+    elseif command == "buys" then
+        if rest == "on" or rest == "off" then
+            ns:SetSetting("showBuys", rest == "on")
+        end
+        ns:Print("buying the item outright is "
+            .. (ns:Settings().showBuys ~= false and "ranked beside crafting." or "hidden.")
+            .. " - /sd buys on|off")
+        ns:QueueRebuild(0)
     elseif command == "fast" then
         if rest == "off" or rest == "on" then
             ns:SetSetting("fastScan", rest == "on")
@@ -1973,7 +2159,7 @@ local function HandleSlash(input)
         local value = tonumber(rest)
         if value and value >= 0 and value <= 50 then
             ns:SetSetting("cut", value / 100)
-            ns:Print(("auction house cut set to %d%%."):format(value))
+            ns:Print(("auction house cut set to %g%%."):format(value))
         else
             ns:Print("usage: /sd cut <0-50>")
         end

@@ -140,7 +140,7 @@ end
 function Session:PriceOf(itemID, quantity)
     quantity = math.floor(tonumber(quantity) or 0)
     if quantity <= 0 or not (ns.Price and ns.Price.CostFor) then return nil end
-    local ok, cost = pcall(ns.Price.CostFor, ns.Price, itemID, quantity)
+    local ok, cost = pcall(ns.Price.CostFor, ns.Price, itemID, quantity, true)
     cost = ok and tonumber(cost) or nil
     if not cost or cost <= 0 then return nil end
     return math.floor(cost + 0.5)
@@ -301,11 +301,18 @@ function Session:Projection(bill, crafts)
         if (analysis.deMissing or 0) > 0 then uncertain = true end
     end
 
-    -- Revenue is linear in the output count, so a partial batch is the same
-    -- analysis scaled down - no second trip through the price books.
+    -- Revenue scales linearly, but the replacement cost of a small batch
+    -- uses the cheaper front of each book, not the full plan's average.
     local scale = crafts / planCrafts
+    local materials, materialsKnown = analysis.fullCost, analysis.fullCostComplete
     if scale ~= 1 then
         receive, gross = receive * scale, gross and gross * scale
+        materials, materialsKnown = 0, not bill.reagentsPending and #(bill.entries or {}) > 0
+        for _, entry in ipairs(bill.entries or {}) do
+            local quote = entry.itemID and ns.Profit.EntryValue
+                and ns.Profit:EntryValue(entry, math.floor(entry.quantity * scale + 0.5), true)
+            if quote then materials = materials + quote.total else materialsKnown = false end
+        end
     end
 
     return {
@@ -322,8 +329,8 @@ function Session:Projection(bill, crafts)
         unit = analysis.sell and analysis.sell.unit or nil,
         sellNet = sellNet and math.floor(sellNet * scale + 0.5) or nil,
         deNet = deNet and math.floor(deNet * scale + 0.5) or nil,
-        materials = analysis.fullCost * scale,
-        materialsKnown = analysis.fullCostComplete and true or false,
+        materials = materialsKnown and materials or nil,
+        materialsKnown = materialsKnown and true or false,
         stale = analysis.stale and true or false,
         uncertain = uncertain and true or false,
     }
@@ -332,8 +339,6 @@ end
 --- Everything the session window needs for the visit in progress.
 function Session:View(open)
     local bill = self:Bill()
-    local batch = bill and self:PurchasedCrafts(open.purchases, bill) or nil
-    local projection = bill and self:Projection(bill, batch) or nil
     local spent = math.max(0, math.floor(tonumber(open.spend) or 0))
     local started = tonumber(open.startedAt) or time()
 
@@ -345,6 +350,12 @@ function Session:View(open)
         name = open.recipeID and open.recipes[open.recipeID] or nil
         matches = true
     end
+
+    local batch = matches and bill and self:PurchasedCrafts(open.purchases, bill) or nil
+    -- nil is the full-plan default for Projection, not evidence that a visit
+    -- bought the whole plan. Never project unrelated purchases.
+    if bill and bill.entries and #bill.entries > 0 and not batch then batch = 0 end
+    local projection = matches and bill and not bill.reagentsPending and self:Projection(bill, batch) or nil
 
     return {
         open = open,
@@ -359,7 +370,7 @@ function Session:View(open)
         spent = spent,
         unpriced = open.unpriced or 0,
         receive = projection and projection.receive or nil,
-        profit = (projection and projection.receive)
+        profit = (open.unpriced or 0) == 0 and (projection and projection.receive)
             and (projection.receive - spent) or nil,
         startedAt = started,
         duration = math.max(0, time() - started),
@@ -475,11 +486,15 @@ function Session:Announce(record)
     if record.receive then
         parts[#parts + 1] = ("returns %s%s"):format(
             record.uncertain and "~" or "", Money(record.receive))
-        local profit = record.receive - (tonumber(record.spend) or 0)
-        parts[#parts + 1] = ("cash %s%s"):format(
-            profit >= 0 and "+" or "-", Money(math.abs(profit)))
+        if (record.unpriced or 0) > 0 then
+            parts[#parts + 1] = "cash profit unknown"
+        else
+            local profit = record.receive - (tonumber(record.spend) or 0)
+            parts[#parts + 1] = ("cash %s%s"):format(
+                profit >= 0 and "+" or "-", Money(math.abs(profit)))
+        end
     else
-        parts[#parts + 1] = "return unknown (no sale price)"
+        parts[#parts + 1] = "return unknown"
     end
     ns:Print("Session: " .. table.concat(parts, " - "))
 end
@@ -525,7 +540,7 @@ function Session:HistoryTotals()
     local totals = { count = #history, spend = 0, receive = 0, priced = 0, profit = 0 }
     for _, entry in ipairs(history) do
         totals.spend = totals.spend + math.max(0, math.floor(tonumber(entry.spend) or 0))
-        if entry.receive then
+        if entry.receive and (entry.unpriced or 0) == 0 then
             totals.priced = totals.priced + 1
             totals.receive = totals.receive + (tonumber(entry.receive) or 0)
             totals.profit = totals.profit + (tonumber(entry.receive) or 0)
@@ -578,6 +593,7 @@ function Session:TooltipLines(view)
     if not view.matches then
         lines[#lines + 1] = ("This plan is %s now, not the one first bought for."):format(
             view.bill.name or "another recipe")
+        return lines
     end
 
     local projection = view.projection
@@ -597,11 +613,11 @@ function Session:TooltipLines(view)
         lines[#lines + 1] = ("  for the %d of %d crafts this visit bought"):format(
             projection.crafts, projection.planCrafts)
     end
-    lines[#lines + 1] = ("  %d %s, %s before the %d%% cut"):format(
+    lines[#lines + 1] = ("  %d %s, %s before the %g%% cut"):format(
         projection.outputCount or 0,
         projection.route == "disenchant" and "disenchant materials" or "items made",
         Money(projection.gross or projection.receive),
-        math.floor((projection.cut or 0) * 100 + 0.5))
+        (projection.cut or 0) * 100)
     if view.profit then
         lines[#lines + 1] = ("Cash profit: %s%s"):format(
             view.profit >= 0 and "+" or "-", Money(math.abs(view.profit)))

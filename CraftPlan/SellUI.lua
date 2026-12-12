@@ -456,7 +456,7 @@ function SellUI:Refresh()
         if base then
             self:Status(("base price %s each - edit it or post as is"):format(ns:Money(base)), COLOR_DIM)
         elseif ahOpen and ns.Price then
-            ns.Price:EnsureFor({ data.itemID })
+            ns.Price:EnsureFor({ data.itemID }, { [data.itemID] = true })
             self:Status("Asking the auction house for a base price...", COLOR_AMBER)
         else
             self:Status("Open the auction house for a base price.", COLOR_DIM)

@@ -60,6 +60,7 @@ eq(get().active, 1580, "reload retains per-character AH snapshot")
 eq(get().pending, 0, "reload retains collection evidence")
 mail = { { itemID = 1, quantity = 3, gross = 300, pending = true, money = 300, firstSeen = now } }
 eq(get().activeQuantity, 9, "partial commodity fill reduces stale listing")
+eq(ns.Proceeds:ListedQuantity(1), 7, "already invoiced units cannot be spent on another craft")
 eq(get().active, 1280, "partial commodity fill prorates remaining deposit")
 eq(get().pendingQuantity, 3, "pending invoice counted once")
 event("AUCTION_CANCELED", 12)
@@ -173,6 +174,7 @@ eq(get().pending, 285, "known three-unit fill awaiting its invoice")
 now = now + 5
 mail = { { itemID = 1, quantity = 3, gross = 300, money = 285, firstSeen = now } }
 eq(get().activeQuantity, 7, "invoice for already observed fill leaves seven active")
+eq(ns.Proceeds:ListedQuantity(1), 7, "an observed partial fill is subtracted only once")
 eq(get().ready + get().pending, 285, "three-unit fill counted once")
 event("OWNED_AUCTIONS_UPDATED")
 eq(get().activeQuantity + get().pendingQuantity + get().readyQuantity, 10, "repeat refresh preserves fill")
@@ -206,6 +208,10 @@ state.ownedProceeds = { rows = {
 eq(ns.Proceeds:ListedQuantity(1), 7, "active unsold unexpired auction stock")
 eq(ns.Proceeds:ListedQuantity(2), 9, "other item counted separately")
 eq(ns.Proceeds:ListedQuantity(3), 0, "no listings for that item")
+
+state.ownedProceeds.rows.d.quantity = 1
+state.ownedProceeds.rows.d.gross = 100
+eq(ns.Proceeds:Estimate({[2]=true}, 0.29).active, 71, "exact copper fee survives binary rounding")
 
 state = {}
 eq(get().auctionAt, nil, "other character has own history")

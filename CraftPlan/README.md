@@ -80,11 +80,15 @@ waiting in the post or still on its way from a purchase you just made.
 
 ## Prices
 
-Prices come from the auction house itself — this client has no external price
-feed — so a price exists only after the AH has answered for that item. The panel
-quietly scans one reagent at a time (paced by the client's own throttle, `Pricing
-reagents (3 left)` in the status line) and treats each answer as current for 10
-minutes.
+CraftPlan scans the auction house for reagents, interchangeable alternatives,
+finished items and disenchant materials. It treats each answer as current for
+10 minutes. Sale values always use auction prices.
+
+For supplies sold by merchants, opening the shop teaches CraftPlan the gold
+price, bundle size and available stock. Until then, common vendor supplies
+use an estimate of four times the item's vendor sell value. A bundle of five
+for 25c values seven units at 35c. Buying those seven from scratch requires
+two bundles and 50c at checkout.
 
 The answers are also **remembered across reloads** (per faction, for three days),
 because the disenchant window is used away from the auction house. A remembered
@@ -271,7 +275,11 @@ makes 5    2 short    ~3g 10s    DE +2g 50s
 ```
 
 Hover that line for the breakdown, or click it (or `/cp profit`) for the full
-**Craft Plan - Profit** window. The Market window's **Profit** button opens the
+**Craft Plan - Profit** window.
+
+The line ends with the margin on the material cost (`DE +2g 50s (34%)`), and the
+Profit window shows the same percentage beside both routes' profit — over the
+full material cost, or over the cash spent when *owned materials are free* is on. The Market window's **Profit** button opens the
 same window.
 
 The window answers four separate questions:
@@ -292,9 +300,23 @@ The window answers four separate questions:
    * The **possible materials and chances** are listed: item, table chance,
      quantity range, expected per disenchant, batch quantity, unit value and
      total value.
+   * **Arcane Salvager** - the tick box beside *Check mail*, on by default.
+     On a green item the buff gives the material that dropped a second roll:
+     one more dust or essence at a chance (50% by default, a community
+     estimate), so the estimate adds `drop chance x chance` for each of those
+     two materials - a 75% dust bracket becomes 1.875 + 0.375 dust per
+     disenchant. Shards are untouched, blue and purple items are untouched,
+     and a measured average is left exactly as observed. The window says
+     `with Arcane Salvager` on the source line when it is counted; untick the
+     box (or `/cp salvager off`) to use the plain table, and
+     `/cp salvager bonus <pct>` changes the chance.
    * The source is stated: `measured` when CraftPlan has watched real
      disenchants of that item, `bracket estimate` before that, and `old rough
-     table` for the pre-existing cumulative table. Measured data always wins.
+     table` for the pre-existing cumulative table. A sample that contradicts
+     a fixed result is ignored when pricing.
+   * CraftPlan uses Salvage Deals' Forever defaults for rare gear at item
+     levels 56–65 (one Large Brilliant Shard) and epics at 61–88 (one
+     Nexus Crystal). It excludes wands from disenchant projections.
    * The table is split by quality, armour/weapon, and item level; it covers
      green iLvl 5–65, blue 1–65 and epic 1–88. A green item outside that range
      has no honest estimate, and the window says so rather than guessing.
@@ -313,10 +335,13 @@ The window answers four separate questions:
      the other:
 
      ```
-     You buy 47 crafts for 1g 20s
+     Materials for 47 crafts are worth 1g 20s
      You sell the crafted items for 13g 50s
      You make 12g 30s in profit
      ```
+   * With owned materials free, the first line shows the cash needed for
+     missing supplies. For recipes with variable yields the plan uses the
+     minimum output per craft.
    * The optimizer compares total expected profit for each supported craft count
      up to 999. Each extra craft pays the reagent prices at its depth in the
      listings. The disenchant route requires Enchanting.
@@ -598,6 +623,25 @@ Commodities are bought in two clicks, because this client requires it:
 `Buy next missing` walks the short reagents; when a price is already quoted it
 becomes `Confirm buy`.
 
+### From a vendor instead
+
+Some reagents are sold by a vendor (a thread, a flux, a vial, a dye). Open that
+vendor and the same click buys from them, with no auction house involved:
+
+1. **Hover a reagent** the open vendor sells — the tooltip adds *This vendor
+   sells it: 1s 25c* and says the row buys it here.
+2. **Click the row** — the Buy bar offers `Buy 285 x Silken Thread from vendor  -
+   3g 56s 25c`. The amount is the shortfall, rounded up to whole vendor stacks
+   (a vendor selling in fives will not sell three) and capped by what is on the
+   shelf.
+3. **Click the bar** — `BuyMerchantItem` runs inside that click and the chat
+   line says what was bought for how much.
+
+Shift-click still only searches, a shelf that cannot cover a whole stack falls
+through to the auction house, and a purchase paid for with tokens is never
+treated as a gold purchase. `Buy next missing` prefers the vendor too when it
+sells the reagent it was about to shop for.
+
 Bought commodities arrive **by mail**, so bag counts do not move immediately.
 The panel counts them from the moment of the purchase: the row shows `have 2 +28`
 in blue and the shortfall drops straight away, so the bar goes green as soon as
@@ -684,10 +728,10 @@ the moment it happens.
   visit did not have to buy that one. Raising the craft count above what was
   bought does not invent crafts - the return is capped at the batch. It is a
   projection, not a payment: the items still have to sell.
-* **Cash profit** is the return minus the spend. Materials that were already in
-  your bags were paid for on an earlier visit, so this is not the same number as
-  the Profit window's economic profit - both questions are worth asking, and the
-  tooltip says which is which.
+* **Cash profit** is the return minus the spend. It excludes earlier purchases
+  already in your bags. If any purchase is unpriced or the visit cannot be
+  matched to a recipe, cash profit stays unknown and contributes nothing to
+  the history profit total.
 
 A `~` on the return means the figure rests on a table estimate, an old price, or
 a disenchant material with no price. The tooltip names the reason, the pre-cut

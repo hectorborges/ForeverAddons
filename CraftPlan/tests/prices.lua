@@ -25,4 +25,16 @@ saved[77].levels = {{0,1,0},{3,20,60}}
 ns.Price:Clear()
 ns.Price:Restore()
 assert(ns.Price:UnitPrice(77)==3, "legacy bid-only row survived reload")
+-- Forever reports unit buyouts in item search results. Owned auctions
+-- have a different shape and are covered by proceeds.lua.
+function GetBuildInfo() return "1.60.1", "71346", "Dec 9", 16001 end
+assert(loadfile("Price.lua"))("CraftPlan", ns)
+ns.Price:Restore()
+assert(not ns.Price:Known(77), "pre-fix stack prices need a rescan")
+local unit, quantity, total = ns.Price:Listing({quantity=20, buyoutAmount=3800}, false)
+assert(unit == 3800 and quantity == 20 and total == 76000)
+unit, quantity = ns.Price:Listing({quantity=20, unitPrice=5, numOwnerItems=7}, true)
+assert(unit == 5 and quantity == 13)
+assert(not ns.Price:Listing({quantity=3, unitPrice=5, numOwnerItems=3}, true))
+assert(not ns.Price:Listing({quantity=3, buyoutAmount=50, containsAccountItem=true}, false))
 print("auction book checks passed")

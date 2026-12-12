@@ -136,7 +136,7 @@ end
 --------------------------------------------------------------------------------
 
 function Market:Money(value)
-    value = math.max(0, math.floor(tonumber(value) or 0))
+    value = math.max(0, math.floor((tonumber(value) or 0) + 1e-7))
     local gold = math.floor(value / 10000)
     local silver = math.floor((value % 10000) / 100)
     local copper = value % 100
@@ -296,7 +296,15 @@ function Market:Fill(levels, commodity, want, cursor)
         local unit = tonumber(level[1])
         local quantity = tonumber(level[2]) or 0
         if unit and unit > 0 and quantity > 0 then
-            if commodity then
+            if level.bundle then
+                -- Merchant offers repeat in bundles. Buy the last bundle whole
+                -- and leave any unused units in inventory.
+                local take = math.min(quantity, math.ceil(remaining / level.bundle) * level.bundle)
+                cost = cost + take * unit
+                covered = covered + take
+                remaining = remaining - take
+                lastUnit = unit
+            elseif commodity and not level.whole then
                 local take = math.min(remaining, quantity)
                 cost = cost + take * unit
                 covered = covered + take
@@ -332,44 +340,42 @@ end
 
 --- The book a bill entry is really bought from.
 -- A slot may accept any of several interchangeable items, so a purchase can mix
--- them; the merged ladder is what the slot costs.  A commodity and a whole-stack
--- book cannot share one ladder, so a mixed slot falls back to its cheapest
--- single book (still better than insisting on the first item).
+-- them. Preserve the indivisible lots when mixing different listing types.
 function Market:BookFor(entry)
     if type(entry) ~= "table" then return nil end
     local ids = entry.itemIDs
     if type(ids) ~= "table" or #ids == 0 then ids = { entry.itemID } end
     if not ns.Price or not ns.Price.Known then return nil end
 
-    local books, kinds, seen = {}, {}, {}
+    local books, seen = {}, {}
     for _, itemID in ipairs(ids) do
         if itemID and not seen[itemID] then
             seen[itemID] = true
-            local book = ns.Price:Known(itemID)
+            local book
+            if ns.Vendor and ns.Vendor.UnitPrice then
+                local unit, exact, bundle, stock = ns.Vendor:UnitPrice(itemID)
+                if unit and unit > 0 and stock ~= 0 then
+                    book = { vendor = true, estimated = not exact, commodity = true,
+                        levels = { { unit, stock or math.huge, bundle = bundle or 1 } } }
+                end
+            end
+            book = book or ns.Price:Known(itemID)
             if book and type(book.levels) == "table" and #book.levels > 0 then
                 books[#books + 1] = book
-                kinds[book.commodity and true or false] = true
             end
         end
     end
     if #books == 0 then return nil end
     if #books == 1 then return books[1] end
 
-    local function CheapestBook()
-        local best
-        for _, book in ipairs(books) do
-            if not best or (tonumber(book.levels[1][1]) or math.huge)
-                < (tonumber(best.levels[1][1]) or math.huge) then
-                best = book
-            end
-        end
-        return best
-    end
-    if kinds[true] and kinds[false] then return CheapestBook() end
-
-    local levels, truncated = {}, false
+    local levels, truncated, vendor, estimated = {}, false, false, false
     for _, book in ipairs(books) do
-        for _, level in ipairs(book.levels) do levels[#levels + 1] = level end
+        for _, level in ipairs(book.levels) do
+            levels[#levels + 1] = book.commodity and level
+                or { level[1], level[2], level[3], whole = true }
+        end
+        vendor = vendor or book.vendor
+        estimated = estimated or book.estimated
         truncated = truncated or book.truncated and true or false
     end
     table.sort(levels, function(left, right)
@@ -377,7 +383,9 @@ function Market:BookFor(entry)
         return (left[2] or 0) < (right[2] or 0)
     end)
     return {
-        commodity = books[1].commodity and true or false,
+        commodity = true,
+        vendor = vendor,
+        estimated = estimated,
         levels = levels,
         truncated = truncated,
         merged = true,
@@ -982,14 +990,21 @@ function Market:TimingRows(analysis, bill)
             if not cost then
                 cost = tonumber(entry.costAll) or tonumber(entry.cost)
             end
+            local source = entry.entry or entry
+            local vendor = (analyzed and analyzed.vendor) or entry.vendor
             if not cost and ns.Price and ns.Price.Known then
-                local book = ns.Price:Known(itemID)
+                local book = self:BookFor(source)
                 if book and type(book.levels) == "table" and #book.levels > 0 then
+                    vendor = book.vendor
                     local value, covered = self:Fill(book.levels, book.commodity, need)
                     if covered > 0 and value > 0 then cost = value end
                 end
             end
-            rows[#rows + 1] = { itemID = itemID, need = need, cost = cost }
+            -- A vendor quote or a mix of alternatives has no matching
+            -- single-item auction history. Keep its cost in the coverage base.
+            local mixed = type(source.itemIDs) == "table" and #source.itemIDs > 1
+            rows[#rows + 1] = { itemID = itemID, need = need, cost = cost,
+                skipHistory = vendor or mixed or entry.alternatives }
             totalCost = totalCost + (cost or 0)
         end
     end
@@ -1007,7 +1022,7 @@ function Market:Trend(analysis, bill)
 
     for _, row in ipairs(all) do
         local item = self:Item(row.itemID, false)
-        if row.cost and item and type(item.days) == "table" then
+        if not row.skipHistory and row.cost and item and type(item.days) == "table" then
             rows[#rows + 1] = { row = row, item = item }
             for day in pairs(item.days) do
                 if type(day) == "number" and not seen[day] then
@@ -1059,7 +1074,7 @@ function Market:Timing(analysis, bill)
         -- A reagent with no current price has no share of the bill, so its
         -- samples must not make the plan's window look better covered or
         -- better sampled than it is.
-        if weight > 0 then
+        if weight > 0 and not row.skipHistory then
             local itemTiming = self:ItemTiming(row.itemID)
             if itemTiming then
                 items[#items + 1] = { row = row, timing = itemTiming, weight = weight }
@@ -1350,6 +1365,9 @@ function Market:Analyze(bill)
                     if age and (not row.age or age > row.age) then row.age = age end
                 end
                 row.commodity = book.commodity and true or false
+                row.vendor = book.vendor
+                row.estimated = book.estimated
+                if book.vendor and not book.merged then row.age = nil end
 
                 self:ThinInfo(row, book.levels, missing)
 
@@ -1368,7 +1386,7 @@ function Market:Analyze(bill)
                 -- mix with one item's history would invent a delta, so it is
                 -- left out of the versus-normal columns.
                 local baseline, days, updated, low, high, freshOnly
-                if not row.alternatives then
+                if not row.alternatives and not row.vendor then
                     baseline, days, updated, low, high, freshOnly =
                         self:Baseline(entry.itemID, missing)
                     if baseline then
@@ -1687,7 +1705,11 @@ function Market:AddTooltipLines(tooltip, row)
         tooltip:AddDoubleLine("Share of cost", ("%d%%"):format(Round(row.share * 100)),
             0.78, 0.78, 0.78, 0.85, 0.85, 0.85)
     end
-    if row.depth then
+    if row.vendor then
+        tooltip:AddDoubleLine(row.estimated and "Vendor estimate" or "Vendor supply",
+            row.depth == math.huge and "Unlimited" or tostring(row.depth),
+            0.78, 0.78, 0.78, 0.85, 0.85, 0.85)
+    elseif row.depth then
         tooltip:AddDoubleLine(row.capped and "Listed (at least)" or "Listed",
             ("%d in %d entr%s"):format(row.depth, row.listings,
                 row.listings == 1 and "y" or "ies"),
@@ -1917,13 +1939,16 @@ function Market:ScanBill(bill, force, withAuctionator)
         -- cannot be priced.
         for _, itemID in ipairs(entry.itemIDs or {}) do Add(itemID) end
     end
+    local saleIDs = {}
     Add(bill.outputItemID)
+    if bill.outputItemID then saleIDs[bill.outputItemID] = true end
     -- The disenchant route needs its own materials priced too, not just the
     -- recipe's reagents.
     if ns.Disenchant and ns.Disenchant.Estimate and bill.outputItemID then
         local estimate = ns.Disenchant:Estimate(bill.outputItemID)
         for _, row in ipairs(estimate and estimate.rows or {}) do
             Add(row.itemID)
+            if row.itemID then saleIDs[row.itemID] = true end
         end
     end
     if #ids == 0 then return false end
@@ -1937,7 +1962,7 @@ function Market:ScanBill(bill, force, withAuctionator)
         ns.Price.lastScanAt = 0
         ns.Price:Touch()
     end
-    ns.Price:Scan(ids)
+    ns.Price:Scan(ids, saleIDs)
     return true
 end
 
@@ -1998,13 +2023,13 @@ function Market:Debug()
             analysis.delta and self:DeltaText(analysis.delta) or "?",
             analysis.thinCount, analysis.lowballCount))
         for _, row in ipairs(analysis.entries) do
-            ns:Print(("  %s need=%d cost=%s avg=%s normal=%s (%s) depth=%d"):format(
+            ns:Print(("  %s need=%d cost=%s avg=%s normal=%s (%s) depth=%s"):format(
                 row.name, row.missing,
                 row.cost and self:Money(row.cost) or "?",
                 row.avg and self:Money(row.avg) or "?",
                 row.ref and self:Money(row.ref) or "?",
                 row.refSource or "none",
-                row.depth or 0))
+                tostring(row.depth or 0)))
         end
         local timing = self:Timing(analysis)
         ns:Print(("  timing: %d sample%s over %d day%s, %d/24 hours, %d/%d reagents, grade=%s"):format(

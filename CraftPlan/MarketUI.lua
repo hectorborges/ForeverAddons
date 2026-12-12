@@ -1007,7 +1007,8 @@ function MarketUI:Refresh()
 
             local detail
             if data.cost then
-                detail = ("%d listed"):format(data.depth or 0)
+                detail = data.vendor and (data.estimated and "vendor estimate" or "vendor")
+                    or ("%d listed"):format(data.depth or 0)
                 if data.capped then
                     detail = detail .. " - scan capped"
                 elseif data.lowball then

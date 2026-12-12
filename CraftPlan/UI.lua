@@ -39,6 +39,7 @@ local rows = {}
 local buyNextButton, confirmButton, pricesButton, marketButton, profitButton
 local progressBar, progressFill
 local mailCheckbox, mailCheckLabel, mailCheckTick, labelHave
+local salvagerCheckbox, salvagerCheckLabel, salvagerCheckTick
 local labelReagent, labelNeed, labelMarket, marketHeader
 local bill
 local nextIndex = 1
@@ -168,7 +169,10 @@ local function CreateRow(index)
         -- that gets bought.
         local live = UI:EntryFor(entry.itemID) or entry
         local quantity = (live.missing and live.missing > 0) and live.missing or live.quantity
-        ns.Auction:Click(entry.itemID, quantity, IsShiftKeyDown())
+        local shift = IsShiftKeyDown()
+        -- A vendor standing open that sells this material is the closer shop.
+        if ns.Vendor and ns.Vendor:Click(entry.itemID, quantity, shift) then return end
+        ns.Auction:Click(entry.itemID, quantity, shift)
     end)
 
     row:SetScript("OnEnter", function(self)
@@ -200,27 +204,51 @@ local function CreateRow(index)
             entry.missing > 0 and COLOR_RED[2] or COLOR_GREEN[2],
             entry.missing > 0 and COLOR_RED[3] or COLOR_GREEN[3])
 
+        if entry.itemID and ns.Vendor then
+            local vendorIndex = ns.Vendor:Index(entry.itemID)
+            local vendorInfo = vendorIndex and ns.Vendor:Info(vendorIndex)
+            if vendorInfo then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddDoubleLine(("This vendor sells %d for"):format(vendorInfo.stack), ns:Money(vendorInfo.price),
+                    0.75, 0.75, 0.75, COLOR_CYAN[1], COLOR_CYAN[2], COLOR_CYAN[3])
+                local count = ns.Vendor:OrderSize(vendorInfo, entry.missing > 0 and entry.missing or entry.quantity)
+                GameTooltip:AddLine(count > 0 and ("Click the row to buy %d from this vendor."):format(count)
+                    or "This vendor is out of stock.", 0.55, 0.9, 1)
+            end
+        end
+
         if entry.itemID then
-            local unit = ns.Price and ns.Price:UnitPrice(entry.itemID)
+            local full = ns.Profit and ns.Profit.EntryValue and ns.Profit:EntryValue(entry, entry.quantity, true)
+            local unit = full and full.lowest or (ns.Price and ns.Price:UnitPrice(entry.itemID))
             if unit then
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddDoubleLine("Cheapest unit", ns:Money(unit),
+                local fromVendor = full and full.vendor and not full.merged
+                local label = fromVendor and (full.estimated and "Estimated vendor unit" or "Vendor unit")
+                    or "Cheapest unit"
+                GameTooltip:AddDoubleLine(label,
+                    ns:Money(unit),
                     0.75, 0.75, 0.75, COLOR_CYAN[1], COLOR_CYAN[2], COLOR_CYAN[3])
                 -- Prices outlive a reload now, so say when the book is old.
-                local age = ns.Price.Age and ns.Price:Age(entry.itemID)
+                local age = full and full.age or (not fromVendor and ns.Price.Age and ns.Price:Age(entry.itemID))
                 if age and age > (ns.Price.FRESH_FOR or 600) then
                     GameTooltip:AddLine(("prices checked %s ago"):format(ns:AgeText(age)),
                         0.62, 0.62, 0.62)
                 end
                 if entry.missing > 0 then
-                    local buyCost, partial = ns.Price:CostFor(entry.itemID, entry.missing)
+                    local buyCost, partial
+                    if full then
+                        local quote = ns.Profit:EntryValue(entry, entry.missing, true)
+                        if quote then buyCost, partial = quote.cost, quote.partial or quote.estimated end
+                    else
+                        buyCost, partial = ns.Price:CostFor(entry.itemID, entry.missing)
+                    end
                     if buyCost then
                         GameTooltip:AddDoubleLine(("Buy %d"):format(entry.missing),
                             (partial and "~" or "") .. ns:Money(buyCost),
                             0.75, 0.75, 0.75, 1, 1, 1)
                     end
                 end
-                local fullCost = ns.Price:CostFor(entry.itemID, entry.quantity)
+                local fullCost = full and full.cost or ns.Price:CostFor(entry.itemID, entry.quantity)
                 if fullCost then
                     GameTooltip:AddDoubleLine(("All %d"):format(entry.quantity),
                         "~" .. ns:Money(fullCost), 0.75, 0.75, 0.75, 0.75, 0.75, 0.75)
@@ -286,6 +314,23 @@ local function UpdatePresetHighlight()
             button.selected:SetAlpha(0)
         end
     end
+end
+
+--- Paints the "Salvager" box: ticked when the buff is counted, and its label
+--- carries the chance in use.
+local function UpdateSalvagerCheck()
+    if not salvagerCheckbox then return end
+    -- Core defines these; the offline UI tests load this file without it.
+    local enabled = (not ns.Salvager) or ns:Salvager()
+    if enabled then
+        salvagerCheckTick:Show()
+        SetColor(salvagerCheckLabel, COLOR_TEXT)
+    else
+        salvagerCheckTick:Hide()
+        SetColor(salvagerCheckLabel, COLOR_DIM)
+    end
+    local bonus = ns.SalvagerBonus and ns:SalvagerBonus() or 0.5
+    salvagerCheckLabel:SetText(("Salvager %g%%"):format(bonus * 100))
 end
 
 --- Paints the "Check mail" box and the HAVE column heading.
@@ -682,7 +727,13 @@ function UI:Create()
     confirmButton:SetPoint("BOTTOMLEFT", 12, 62)
     confirmButton:SetPoint("BOTTOMRIGHT", -12, 62)
     confirmButton:Hide()
-    confirmButton:SetScript("OnClick", function() ns.Auction:Confirm() end)
+    confirmButton:SetScript("OnClick", function()
+        if ns.Vendor and ns.Vendor:Pending() then
+            ns.Vendor:Confirm()
+        else
+            ns.Auction:Confirm()
+        end
+    end)
 
     --[[
     "Check mail" - whether the mailbox is part of the answer.
@@ -734,6 +785,61 @@ function UI:Create()
         GameTooltip:Show()
     end)
     mailCheckbox:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    --[[
+    "Salvager" - whether the Arcane Salvager buff is part of the disenchant
+    answer.  On, a green item's dust and essence get the buff's extra roll; off,
+    the plain table is used.
+    ]]--
+    salvagerCheckbox = CreateFrame("Button", "CraftPlanSalvagerCheck", panel)
+    salvagerCheckbox:SetSize(130, 16)
+    -- Beside "Check mail", on the same line.
+    salvagerCheckbox:SetPoint("LEFT", mailCheckbox, "RIGHT", 6, 0)
+
+    local salvagerEdge = salvagerCheckbox:CreateTexture(nil, "ARTWORK")
+    salvagerEdge:SetSize(14, 14)
+    salvagerEdge:SetPoint("LEFT", 0, 0)
+    salvagerEdge:SetColorTexture(0.55, 0.51, 0.44, 0.95)
+
+    local salvagerFill = salvagerCheckbox:CreateTexture(nil, "ARTWORK", nil, 1)
+    salvagerFill:SetSize(12, 12)
+    salvagerFill:SetPoint("CENTER", salvagerEdge, "CENTER", 0, 0)
+    salvagerFill:SetColorTexture(0.05, 0.05, 0.07, 1)
+
+    salvagerCheckTick = salvagerCheckbox:CreateTexture(nil, "OVERLAY")
+    salvagerCheckTick:SetSize(14, 14)
+    salvagerCheckTick:SetPoint("CENTER", salvagerEdge, "CENTER", 0, 0)
+    salvagerCheckTick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+
+    salvagerCheckLabel = Font(salvagerCheckbox, "GameFontHighlightSmall", "LEFT", 20, 0, 108, "LEFT")
+    salvagerCheckLabel:SetText("Salvager")
+
+    salvagerCheckbox:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+    local salvagerHover = salvagerCheckbox:GetHighlightTexture()
+    if salvagerHover then
+        salvagerHover:SetAllPoints()
+        salvagerHover:SetVertexColor(1, 0.88, 0.6, 0.10)
+    end
+
+    salvagerCheckbox:SetScript("OnClick", function()
+        ns:SetSalvager(not ns:Salvager())
+    end)
+    salvagerCheckbox:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Arcane Salvager", 1, 1, 1)
+        GameTooltip:AddLine("Greens only: when dust or essence drops, the buff",
+            0.85, 0.85, 0.85)
+        GameTooltip:AddLine("gives it a chance to drop one more, and the",
+            0.85, 0.85, 0.85)
+        GameTooltip:AddLine("profit counts that as extra material.", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(("Chance used: %g%%. /cp salvager bonus <pct> changes it."):format(
+            (ns.SalvagerBonus and ns:SalvagerBonus() or 0.5) * 100),
+            0.7, 0.85, 0.95)
+        GameTooltip:AddLine("Unticked: the plain table, no buff.", 0.6, 0.85, 0.9)
+        GameTooltip:Show()
+    end)
+    salvagerCheckbox:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- A thin line at the very bottom fills as the bill is satisfied.
     progressBar = panel:CreateTexture(nil, "ARTWORK")
@@ -793,7 +899,8 @@ function UI:Create()
         if stale and not UI.staleShown then
             UI.staleShown = true
             statusText:SetText(ns.Auction:IsOpen() and "Ready - click a reagent"
-                or "Open the auction house to buy")
+                or ((ns.Vendor and ns.Vendor:Available()) and "Vendor open - click a reagent to buy it here"
+                    or "Open the auction house to buy"))
             SetColor(statusText, COLOR_DIM)
             statusDot:SetColorTexture(COLOR_DIM[1], COLOR_DIM[2], COLOR_DIM[3], 0.8)
         elseif not stale then
@@ -885,7 +992,7 @@ local function SessionText()
     local parts = { ("|cff%sSPENT %s|r"):format(ColorHex(COLOR_TEXT), spent) }
 
     if current.receive then
-        local color = (current.profit or 0) >= 0 and COLOR_GREEN or COLOR_RED
+        local color = not current.profit and COLOR_AMBER or current.profit >= 0 and COLOR_GREEN or COLOR_RED
         local mark = (current.projection and current.projection.uncertain) and "~" or ""
         parts[#parts + 1] = ("|cff%sRETURNS %s%s|r"):format(
             ColorHex(color), mark, ns.Session.Money(current.receive))
@@ -918,6 +1025,7 @@ function UI:Refresh()
     end
     UpdatePresetHighlight()
     UpdateMailCheck()
+    UpdateSalvagerCheck()
 
     local recipeID = ns:SelectedRecipeID()
     bill = ns.Bill:Build(recipeID, ns:Quantity())
@@ -930,7 +1038,9 @@ function UI:Refresh()
 
     local profit
     if ns.Profit and ns.Profit.Analyze then
-        local ok, value = pcall(ns.Profit.Analyze, ns.Profit, bill)
+        local owned = ns:DB().ownedFree
+        local profitBill = owned and ns.Bill:Build(recipeID, ns:Quantity(), true) or bill
+        local ok, value = pcall(ns.Profit.Analyze, ns.Profit, profitBill, owned)
         if ok then profit = value end
     end
     UI.profit = profit
@@ -953,7 +1063,9 @@ function UI:Refresh()
         SetColor(statusText, COLOR_AMBER)
     else
         statusDot:SetColorTexture(COLOR_DIM[1], COLOR_DIM[2], COLOR_DIM[3], 0.8)
-        statusText:SetText(ns.Auction:IsOpen() and "Ready - click a reagent" or "Open the auction house to buy")
+        statusText:SetText(ns.Auction:IsOpen() and "Ready - click a reagent"
+            or ((ns.Vendor and ns.Vendor:Available()) and "Vendor open - click a reagent to buy it here"
+                or "Open the auction house to buy"))
         SetColor(statusText, COLOR_DIM)
     end
 
@@ -983,23 +1095,30 @@ function UI:Refresh()
     -- Costs are for what is still missing, which is what the player will
     -- actually spend; the tooltip shows the cost of the whole requirement.
     if ns.Price then
-        local ids = {}
+        local ids, saleIDs = {}, {}
         for _, entry in ipairs(bill.entries) do
-            if entry.itemID then ids[#ids + 1] = entry.itemID end
+            for _, id in ipairs(entry.itemIDs or {entry.itemID}) do ids[#ids + 1] = id end
         end
-        if bill.outputItemID then ids[#ids + 1] = bill.outputItemID end
+        if bill.outputItemID then
+            ids[#ids + 1] = bill.outputItemID
+            saleIDs[bill.outputItemID] = true
+        end
         if profit and profit.disenchant and profit.disenchant.rows then
             for _, row in ipairs(profit.disenchant.rows) do
-                if row.itemID then ids[#ids + 1] = row.itemID end
+                if row.itemID then
+                    ids[#ids + 1] = row.itemID
+                    saleIDs[row.itemID] = true
+                end
             end
         end
-        if #ids > 0 then ns.Price:EnsureFor(ids) end
+        if #ids > 0 then ns.Price:EnsureFor(ids, saleIDs) end
     end
 
     local costs, totalCost, pricedCount = {}, 0, 0
     for index, entry in ipairs(bill.entries) do
         if entry.itemID and entry.missing > 0 and ns.Price then
-            local cost = ns.Price:CostFor(entry.itemID, entry.missing)
+            local row = analysis and analysis.byItem[entry.itemID]
+            local cost = row and row.cost or ns.Price:CostFor(entry.itemID, entry.missing)
             costs[index] = cost
             if cost then
                 totalCost = totalCost + cost
@@ -1018,7 +1137,9 @@ function UI:Refresh()
     recipeIconBorder:SetColorTexture(red, green, blue, 0.55)
 
     local sub = ("makes %d"):format(bill.outputCount)
-    if bill.missingCount > 0 then
+    if bill.reagentsPending then
+        sub = sub .. "   |cffffd100Waiting for reagents|r"
+    elseif bill.missingCount > 0 then
         sub = sub .. ("   |cffff6b61%d short|r"):format(bill.missingCount)
     else
         local inPost = false
@@ -1035,7 +1156,9 @@ function UI:Refresh()
         end
     end
     if analysis and analysis.priced > 0 then
-        sub = sub .. ("   |cffffd100~%s|r"):format(ns:Money(analysis.cost))
+        local partial = analysis.priced < bill.missingCount or (analysis.partialCount or 0) > 0
+            or (analysis.cappedCount or 0) > 0 or bill.reagentsPending
+        sub = sub .. ("   |cffffd100~%s%s|r"):format(ns:Money(analysis.cost), partial and " partial" or "")
     elseif pricedCount > 0 then
         sub = sub .. ("   |cffffd100~%s|r"):format(ns:Money(totalCost))
     end
@@ -1116,7 +1239,12 @@ function UI:Refresh()
             end
         elseif costs[index] then
             local shownCost = (marketRow and marketRow.cost) or costs[index]
-            row.price:SetText(("~%s for %d"):format(ns:Money(shownCost), entry.missing))
+            local covered = marketRow and marketRow.covered
+            if covered and covered < entry.missing then
+                row.price:SetText(("~%s for %d/%d"):format(ns:Money(shownCost), covered, entry.missing))
+            else
+                row.price:SetText(("~%s for %d"):format(ns:Money(shownCost), covered or entry.missing))
+            end
             SetColor(row.price, COLOR_CYAN)
         elseif ns.Price and ns.Price.scanning then
             row.price:SetText("pricing...")
@@ -1215,7 +1343,14 @@ function UI:Refresh()
     -- Quote bar --------------------------------------------------------------
     local extra = 0
     local quote = ns.Auction:PendingQuote()
-    if quote then
+    local vendorQuote = ns.Vendor and ns.Vendor:Pending()
+    if vendorQuote then
+        confirmButton:SetText(("Buy %d x %s from vendor  -  %s"):format(
+            vendorQuote.units, ns:ItemName(vendorQuote.itemID), ns:Money(vendorQuote.totalPrice)))
+        confirmButton:Enable()
+        confirmButton:Show()
+        extra = QUOTE_EXTRA
+    elseif quote then
         confirmButton:SetText(("Buy %d x %s  -  %s"):format(
             quote.quantity, ns:ItemName(quote.itemID), ns:Money(quote.totalPrice)))
         confirmButton:Enable()
@@ -1235,7 +1370,7 @@ function UI:Refresh()
     -- Footer -----------------------------------------------------------------
     buyNextButton:ClearAllPoints()
     buyNextButton:SetPoint("BOTTOMLEFT", 12, 12)
-    if quote then
+    if quote or vendorQuote then
         buyNextButton:SetText("Confirm buy")
         buyNextButton:Enable()
     elseif bill.missingCount > 0 then
@@ -1303,6 +1438,10 @@ function UI:BuyNextMissing()
     if #entries == 0 then return end
 
     -- A quoted price is waiting: this click is the confirmation.
+    if ns.Vendor and ns.Vendor:Pending() then
+        ns.Vendor:Confirm()
+        return
+    end
     local quote = ns.Auction:PendingQuote()
     if quote then
         ns.Auction:Confirm(quote)
@@ -1326,6 +1465,7 @@ function UI:BuyNextMissing()
 
     nextIndex = (firstMissing % #entries) + 1
     local entry = entries[firstMissing]
+    if ns.Vendor and ns.Vendor:Click(entry.itemID, entry.missing, false) then return end
     ns.Auction:Click(entry.itemID, entry.missing, false)
 end
 

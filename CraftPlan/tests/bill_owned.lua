@@ -45,4 +45,12 @@ assert(held.owned == 10, "2 bags + 4 mail + 4 auctions")
 assert(held.effective == 10, "owned stock covers the requirement")
 assert(held.missing == 0, "nothing missing once owned stock is counted")
 
+Bill.Fetch = function()
+    return {recipeID=2, numMade=1, outputItemID=20, slots={
+        {itemIDs={10,11}, quantity=2}, {itemIDs={11,10}, quantity=2},
+    }}
+end
+local shared = Bill:Build(2, 1)
+assert(#shared.entries == 1 and shared.entries[1].missing == 2, "shared stock counted only once")
+
 print("owned bill accounting checks passed")

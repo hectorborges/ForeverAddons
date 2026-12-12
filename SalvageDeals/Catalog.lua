@@ -89,21 +89,28 @@ local function FromClient(recipeID, entry)
     local outputItemID = tonumber(entry.item)
     if not outputItemID or outputItemID == 0 then return nil end
 
-    local reagents = {}
+    local reagents, bySlot = {}, {}
     for _, row in ipairs(entry.r or {}) do
         local ids, count = row[1], tonumber(row[2])
-        if type(ids) == "table" then
-            local list = {}
-            for _, id in ipairs(ids) do
-                local value = tonumber(id)
-                if value then list[#list + 1] = value end
+        local list, seen = {}, {}
+        for _, id in ipairs(type(ids) == "table" and ids or { ids }) do
+            local value = tonumber(id)
+            if value and value > 0 and not seen[value] then
+                list[#list + 1] = value
+                seen[value] = true
             end
-            if #list > 0 and count and count > 0 then
-                reagents[#reagents + 1] = { ids = list, count = count }
-            end
-        elseif tonumber(ids) and count and count > 0 then
-            reagents[#reagents + 1] = { ids = { tonumber(ids) }, count = count }
         end
+        if #list == 0 or not count or count <= 0 then return nil end
+        -- Price repeated slots together so they cannot reuse a cheap listing.
+        table.sort(list)
+        local key = table.concat(list, ",")
+        local slot = bySlot[key]
+        if not slot then
+            slot = { ids = list, count = 0 }
+            bySlot[key] = slot
+            reagents[#reagents + 1] = slot
+        end
+        slot.count = slot.count + count
     end
     if #reagents == 0 then return nil end
 
@@ -266,7 +273,7 @@ end
 
 --- Every item the price book wants: reagents first (they decide the cost),
 --- then the disenchant materials that no recipe consumes.
-function Catalog:PricePlan(onlyMissing)
+function Catalog:PricePlan(onlyMissing, materialsOnly)
     if not built then self:Build() end
 
     local seen, plan = {}, {}
@@ -283,9 +290,28 @@ function Catalog:PricePlan(onlyMissing)
         end
     end
 
+    -- The crafted items themselves: a "buy it outright" row cannot price itself,
+    -- and a crafted item can also be another recipe's reagent.
+    -- records is keyed by recipe ID, so ipairs must use the dense list.
+    local settings = ns:Settings()
+    if not materialsOnly and settings.showBuys ~= false then
+        for _, record in ipairs(ordered) do
+            local itemID = record.itemID
+            if itemID and not seen[itemID] then
+                local item = ns:Item(itemID)
+                local eligible = settings.view == "vendor" and item and item.vendorSell > 0
+                    or (settings.view ~= "vendor" and ns.IsDisenchantable(item))
+                if eligible and item.clientKnown ~= false then
+                    seen[itemID] = true
+                    plan[#plan + 1] = itemID
+                end
+            end
+        end
+    end
+
     if not onlyMissing then return plan end
 
-    local fresh, filtered = {}, {}
+    local filtered = {}
     for _, id in ipairs(plan) do
         local age = ns.Prices:Age(id)
         if not age or age > 6 * 3600 then filtered[#filtered + 1] = id end
@@ -321,6 +347,7 @@ local function ReadSchematic(recipeID)
 
     local schematic = ns.Safe(T.GetRecipeSchematic, recipeID, false)
     if type(schematic) ~= "table" then return nil end
+    if schematic.recipeID and schematic.recipeID ~= recipeID then return nil end
 
     local itemID = tonumber(schematic.outputItemID)
     if not itemID or itemID == 0 then return nil end
@@ -336,13 +363,16 @@ local function ReadSchematic(recipeID)
                 end
                 if #ids > 0 then
                     reagents[#reagents + 1] = { ids = ids, count = count }
+                else
+                    -- An unresolved required slot would silently lower the cost.
+                    return nil
                 end
             end
         end
     end
     if #reagents == 0 then return nil end
 
-    local made = 1
+    local made = math.max(1, tonumber(schematic.quantityMin) or 1)
     if T.GetRecipeNumItemsProduced then
         local produced = ns.Safe(T.GetRecipeNumItemsProduced, recipeID)
         if type(produced) == "number" and produced > 0 then made = produced end

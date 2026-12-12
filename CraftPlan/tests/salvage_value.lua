@@ -10,6 +10,11 @@ local database, source = {}, 10504
 local checkMail = true
 local ns = {
     DB = function() return database end,
+    -- This file exercises the valuation maths, not the Arcane Salvager buff, so
+    -- the published table is used as-is here; tests/salvager_bonus.lua covers
+    -- the buff itself.
+    Salvager = function() return false end,
+    SalvagerBonus = function() return 0.5 end,
     CheckMail = function() return checkMail end,
     KnownPlan = function() return { outputItemID = source } end,
     SelectedRecipeID = function() end,

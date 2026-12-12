@@ -10,8 +10,7 @@ A book keeps the listings cheapest-first, which is what makes a price for a
 cheapest units; a stack item has to be bought whole, so its stacks are taken in
 order until the quantity is covered.
 
-Prices come from the auction house only - there is no price feed on this client -
-so the books are also kept in the saved variables, per faction, with the time
+Auction books are kept in the saved variables, per faction, with the time
 they were captured.  A reload therefore does not blind the panel or the
 disenchant estimate; restored books are simply older, and every caller that shows
 one can say how old it is (`Price:Age`).
@@ -41,6 +40,30 @@ Price.waitingAt = 0
 Price.ticker = nil
 Price.scanning = false
 Price.lastScanAt = 0
+
+-- Forever item *search* rows quote the unit buyout. This does not apply
+-- to owned auctions, or to clients that report a whole stack buyout.
+local interface = tonumber((GetBuildInfo and select(4, GetBuildInfo()))) or 0
+local forever = interface >= 16000 and interface < 20000
+
+function Price:Listing(row, commodity)
+    if not row or row.containsAccountItem then return end
+    local quantity = tonumber(row.quantity) or 0
+    local unit = tonumber(row.unitPrice) or 0
+    if commodity then
+        local own = tonumber(row.numOwnerItems) or (row.containsOwnerItem and quantity or 0)
+        quantity = quantity - math.max(0, own)
+    elseif row.containsOwnerItem then
+        return
+    elseif quantity > 0 and unit <= 0 then
+        local buyout = tonumber(row.buyoutAmount) or 0
+        unit = forever and buyout or buyout / quantity
+        if not forever and buyout > 0 then return unit, quantity, buyout end
+    end
+    if quantity > 0 and unit > 0 then
+        return unit, quantity, not commodity and unit * quantity or nil
+    end
+end
 
 function Price:Touch()
     self.version = (self.version or 0) + 1
@@ -121,6 +144,7 @@ function Price:Save()
             if age >= 0 and age <= SAVED_MAX_AGE then
                 keep[itemID] = {
                     commodity = book.commodity and true or false,
+                    unitBuyouts = forever,
                     levels = book.levels,
                     truncated = book.truncated and true or false,
                     at = now - age,
@@ -152,12 +176,21 @@ function Price:Restore()
                         levels[#levels + 1] = level
                     end
                 end
-                self.books[itemID] = {
-                    commodity = book.commodity and true or false,
-                    levels = levels,
-                    truncated = book.truncated and true or false,
-                    at = uptime - age,
-                }
+                -- A pre-fix multi-item search row has an ambiguous unit price.
+                -- Re-scan that book without disturbing unrelated price history.
+                if forever and not book.commodity and not book.unitBuyouts then
+                    for _, level in ipairs(levels) do
+                        if level[2] > 1 then levels = {} break end
+                    end
+                end
+                if #levels > 0 then
+                    self.books[itemID] = {
+                        commodity = book.commodity and true or false,
+                        levels = levels,
+                        truncated = book.truncated and true or false,
+                        at = uptime - age,
+                    }
+                end
             end
         end
     end
@@ -172,10 +205,23 @@ end
 
 --- What buying `quantity` costs from the current listings.
 -- @return cost, partial (true when the listings do not cover the quantity)
-function Price:CostFor(itemID, quantity)
-    local book = self:Known(itemID)
+function Price:CostFor(itemID, quantity, auctionOnly)
     quantity = tonumber(quantity) or 0
-    if not book or quantity <= 0 then return nil end
+    if quantity <= 0 then return nil end
+
+    -- A material a vendor always sells is priced from that vendor: it is the
+    -- shop the player will use for it, whatever the auction house asks.
+    if not auctionOnly and ns.Vendor and ns.Vendor.UnitPrice then
+        local unit, _, bundle, stock = ns.Vendor:UnitPrice(itemID)
+        if unit and unit > 0 and stock ~= 0 then
+            bundle = bundle or 1
+            local units = math.ceil(quantity / bundle) * bundle
+            return units * unit, stock ~= nil and units > stock
+        end
+    end
+
+    local book = self:Known(itemID)
+    if not book then return nil end
 
     local remaining, cost = quantity, 0
     for _, level in ipairs(book.levels) do
@@ -203,9 +249,19 @@ function Price:CostFor(itemID, quantity)
     return cost, partial
 end
 
-function Price:NeedsScan(itemIDs)
+--- Is this priced by a vendor rather than by the auction house?
+local function VendorPriced(itemID)
+    if not (ns.Vendor and ns.Vendor.UnitPrice) then return false end
+    local unit, _, _, stock = ns.Vendor:UnitPrice(itemID)
+    return unit ~= nil and stock ~= 0
+end
+
+function Price:NeedsScan(itemIDs, saleIDs)
     for _, itemID in ipairs(itemIDs) do
-        if itemID and not self:Fresh(itemID) then return true end
+        if itemID and not self:Fresh(itemID)
+            and ((saleIDs and saleIDs[itemID]) or not VendorPriced(itemID)) then
+            return true
+        end
     end
     return false
 end
@@ -250,10 +306,11 @@ function Price:Stop(reason)
     ns:RequestRefresh()
 end
 
-function Price:Scan(itemIDs)
+function Price:Scan(itemIDs, saleIDs)
     local queue, seen = {}, {}
     for _, itemID in ipairs(itemIDs) do
-        if itemID and not seen[itemID] then
+        -- A vendor can supply a reagent, but cannot set its auction sale price.
+        if itemID and not seen[itemID] and ((saleIDs and saleIDs[itemID]) or not VendorPriced(itemID)) then
             seen[itemID] = true
             queue[#queue + 1] = itemID
         end
@@ -272,12 +329,12 @@ end
 
 --- Automatic scan when prices are missing or stale. Rate limited so a refresh
 --- loop cannot turn into a search loop.
-function Price:EnsureFor(itemIDs)
+function Price:EnsureFor(itemIDs, saleIDs)
     if not (ns.Auction and ns.Auction:IsOpen()) then return end
     if self.ticker then return end
     if (GetTime() - (self.lastScanAt or 0)) < SCAN_COOLDOWN then return end
-    if self:NeedsScan(itemIDs) then
-        self:Scan(itemIDs)
+    if self:NeedsScan(itemIDs, saleIDs) then
+        self:Scan(itemIDs, saleIDs)
     end
 end
 
@@ -347,15 +404,9 @@ function Price:OnSearchResults(eventItemID)
             -- count; stop at the first missing row instead of probing forever.
             if not row then break end
             readRows = readRows + 1
-            if row.unitPrice and row.unitPrice > 0 then
-                -- Units the player already owns are not part of what can be bought.
-                local available = math.max(0, (row.quantity or 0) - (row.numOwnerItems or 0))
-                if available > 0 then
-                    -- Many commodity listings share one price.  Collapse by price
-                    -- so a deep market does not need thousands of levels (and
-                    -- saved-variable entries) to answer a large purchase.
-                    byPrice[row.unitPrice] = (byPrice[row.unitPrice] or 0) + available
-                end
+            local unit, available = self:Listing(row, true)
+            if unit then
+                byPrice[unit] = (byPrice[unit] or 0) + available
             end
         end
 
@@ -381,9 +432,9 @@ function Price:OnSearchResults(eventItemID)
             pcall(function() row = C_AuctionHouse.GetItemSearchResultInfo(key, index) end)
             if not row then break end
             readRows = readRows + 1
-            if (row.buyoutAmount or 0) > 0 and (row.quantity or 0) > 0
-                and not row.containsOwnerItem and not row.containsAccountItem then
-                levels[#levels + 1] = { row.buyoutAmount / row.quantity, row.quantity, row.buyoutAmount }
+            local unit, quantity, buyout = self:Listing(row, false)
+            if unit then
+                levels[#levels + 1] = { unit, quantity, buyout }
             end
         end
         if readRows >= limit and (total > limit or total <= 0) then truncated = true end

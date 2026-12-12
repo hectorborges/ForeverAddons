@@ -63,7 +63,7 @@ local function ApplySalvager(rows, quality)
 
     local settings = ns:Settings()
     if settings.salvager == false then return false, nil end
-    local bonus = tonumber(settings.salvagerBonus) or 0.5
+    local bonus = math.min(1, tonumber(settings.salvagerBonus) or 0.5)
     if bonus <= 0 then return false, nil end
 
     local boosted = false
@@ -248,7 +248,7 @@ local DATA = {
 -- the published split stays available as an option for anyone who sees two.
 local EPIC_CRYSTAL_SINGLE = B(61, 88, {
     { 20725, 1, 100 },
-}, "Always one Nexus Crystal on Forever. Measured casts still override this.",
+}, "Forever estimate: one Nexus Crystal. /sd epics classic for the published split.",
     STATUS.CORROBORATED)
 
 local EPIC_CRYSTAL_CLASSIC = B(61, 88, {
@@ -433,12 +433,13 @@ function Disenchant:Estimate(itemID)
         for matID, amount in pairs(measured.mats) do
             local perCast = amount / measured.casts
             if perCast > 0 then
-                rows[#rows + 1] = { itemID = matID, perCast = perCast, chance = 100,
+                rows[#rows + 1] = { itemID = matID, perCast = perCast,
                                     qtyMin = 0, qtyMax = 0, splits = {}, measured = true }
                 totalMats = totalMats + perCast
             end
         end
-        if deterministic and math.abs(totalMats - deterministic) > 0.001 then
+        if deterministic and (#rows ~= 1 or rows[1].itemID ~= bracket.rows[1][1]
+            or measured.mats[rows[1].itemID] ~= deterministic * measured.casts) then
             -- 75 shards over 49 casts on an item that always gives one cannot be
             -- a real distribution; drop the measurement and use the table.
             measured = nil
@@ -709,8 +710,9 @@ function Learn:Forget(itemID)
     if not itemID then return false end
     local measured = ns:Measured()
     if not measured[itemID] then return false end
+    local casts = tonumber(measured[itemID].casts) or 0
     measured[itemID] = nil
-    ns:DB().meta.learned = math.max(0, (ns:DB().meta.learned or 1) - 1)
+    ns:DB().meta.learned = math.max(0, (ns:DB().meta.learned or 0) - casts)
     if ns.Model then ns.Model:Dirty() end
     return true
 end

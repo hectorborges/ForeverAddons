@@ -226,6 +226,7 @@ function Salvage:ItemInfo(itemID)
             info.quality = details[3]
             info.classID = tonumber(details[12]) or details[12]
             info.subclassID = tonumber(details[13]) or details[13]
+            info.subclassName = details[7]
             info.icon = details[10]
         end
     end
@@ -262,6 +263,7 @@ end
 function Salvage:IsDisenchantable(info)
     if not info then return false end
     if (info.quality or 0) < 2 then return false end
+    if ns.Disenchant and ns.Disenchant.IsWand and ns.Disenchant:IsWand(info) then return false end
     return info.classID == 2 or info.classID == 4
 end
 
@@ -783,7 +785,7 @@ end
 -- @return crafts, bagCrafts (bags and bank only), perCraftBill
 function Salvage:CraftsAvailable()
     local bill = self:PerCraftBill()
-    if not bill or not bill.entries or #bill.entries == 0 then
+    if not bill or bill.reagentsPending or not bill.entries or #bill.entries == 0 then
         return 0, 0, bill
     end
 
@@ -803,6 +805,7 @@ end
 -- Reserve physical reagents for complete crafts. The remaining quantities
 -- let us count a reagent that is also a DE result only once.
 local function InventoryCrafts(bill, held)
+    if bill and bill.reagentsPending then return 0, {} end
     local slots, stock, limit = {}, {}, math.huge
     for _, entry in ipairs(bill and bill.entries or {}) do
         local per = tonumber(entry.quantity) or 0
@@ -883,11 +886,11 @@ end
 function Salvage:Estimate(crafts, perCraftBill, bagItems, bags)
     local source = perCraftBill and perCraftBill.outputItemID or self:OutputItemID()
     if not source then return nil end
-    local estimate = ns.Disenchant:Estimate(source)
+    local estimate, reason = ns.Disenchant:Estimate(source)
     local average, samples, provisional
     if estimate then
         average, samples, provisional = estimate.perItem, estimate.samples, estimate.provisional
-    else
+    elseif reason == "item data not loaded" then
         -- Measured yields can be known even before the item metadata loads.
         average, samples, provisional = self:AverageYield(source)
     end
@@ -980,7 +983,7 @@ function Salvage:Estimate(crafts, perCraftBill, bagItems, bags)
     local projectedGold = (wallet or 0) + inventoryNet + sales.active + sales.pending + sales.ready
 
     return {
-        rows = rows, ids = ids, materials = #ids, priced = priced,
+        rows = rows, ids = ids, saleIDs = saleIDs, materials = #ids, priced = priced,
         remaining = remaining, remainingMissing = remainingMissing,
         earned = earnedValue, earnedMissing = earnedMissing, total = remaining + earnedValue,
         currentGold = wallet, inventoryNet = inventoryNet, cut = cut,
@@ -1602,7 +1605,7 @@ function Salvage:Refresh()
         -- Price the materials while the auction house happens to be open. It
         -- is a no-op (and takes no action) when it is not.
         if ns.Price and #estimate.ids > 0 then
-            ns.Price:EnsureFor(estimate.ids)
+            ns.Price:EnsureFor(estimate.ids, estimate.saleIDs)
         end
     else
         estH = EST_HEAD + 16

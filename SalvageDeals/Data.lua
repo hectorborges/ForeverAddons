@@ -1,7 +1,7 @@
 --[[--------------------------------------------------------------------------
 Salvage Deals - bundled crafting catalogue.
 
-Generated 2026-12-09 from wowforever.be's client recipe dump (1.60.1.70862) and the
+Generated 2026-12-11 from wowforever.be's client recipe dump (1.60.1.70862) and the
 public crafting feed (auctionhouse.tk.gg/api/recipes).  Reagents follow
 the client dump, which carries the 2026-12-08 crafting-cost hotfix; the
 feed, which the add-on used to trust for reagents, still had the old
@@ -25,7 +25,7 @@ ns = ns or {}
 local D = {}
 ns.Data = D
 
-D.stamp = "2026-12-09"
+D.stamp = "2026-12-11"
 D.clientBuild = "1.60.1.70862"
 D.source = "wowforever.be/tradeskills + auctionhouse.tk.gg/api/recipes"
 D.generated = true
@@ -2922,7 +2922,7 @@ D.subclasses = {
 }
 
 D.availability = {
-    checked = "2026-12-09",
+    checked = "2026-12-11",
     source = "wowforever.be client recipe dump (1.60.1.70862)",
     unavailable = 159,
 }
@@ -3116,9 +3116,9 @@ D.recipes = {
     [9946] = {7076,1,1,53,{7078,1},1}, -- Transmute: Fire to Earth
     [6020] = {3577,1,1,53,{3575,1},1}, -- Transmute: Iron to Gold
     [59405] = {251290,1,1,38,{251291,1,248819,1},1}, -- Transmute: Legionite
-    [9950] = {7076,1,1,53,{7078,1},1}, -- Transmute: Life to Earth
+    [9950] = {7076,1,1,53,{12803,1},1}, -- Transmute: Life to Earth
     [6021] = {6037,1,1,53,{3860,1},1}, -- Transmute: Mithril to Truesilver
-    [9947] = {7080,1,1,53,{7076,1},1}, -- Transmute: Undeath to Water
+    [9947] = {7080,1,1,53,{12808,1},1}, -- Transmute: Undeath to Water
     [9948] = {7082,1,1,53,{7080,1},1}, -- Transmute: Water to Air
     [9949] = {12808,1,1,53,{7080,1},1}, -- Transmute: Water to Undeath
     [1934] = {3826,1,1,28,{3357,1,2453,1,3372,1},1}, -- Troll's Blood Elixir
@@ -3967,7 +3967,7 @@ D.recipes = {
     [54438] = {249237,1,4,109,{16203,2,16204,1,11291,1},1}, -- Greater Eternal Wand
     [8000] = {11288,1,4,109,{4470,1,10938,2},1}, -- Greater Magic Wand
     [8002] = {217287,1,4,109,{11291,1,11134,1,11137,1},1}, -- Greater Mystic Wand
-    [49969] = {217287,1,4,90,{11291,1,11134,1,11137,1},1}, -- Greater Mystic Wand
+    [49969] = {217287,1,4,90,{11291,1,11135,1,11137,1},1}, -- Greater Mystic Wand
     [51741] = {234469,1,4,90,{20725,2,234012,20,12810,3,234011,4,234010,4},0}, -- Idol of Feline Ferocity
     [51740] = {234474,1,4,90,{20725,2,234012,20,12810,3,234011,4,234010,4},0}, -- Idol of Sidereal Wrath
     [58881] = {279250,1,4,87,{274030,1,20725,1,16203,2,16204,12},1}, -- Idol of Swiftness
@@ -4128,7 +4128,7 @@ D.recipes = {
     [12427] = {18587,1,5,25,{15994,2,18631,2,7191,2,14227,2,7910,2},1}, -- Goblin Jumper Cables XL
     [2463] = {4395,1,5,30,{4377,3,3575,2,4389,1},1}, -- Goblin Land Mine
     [6940] = {10542,1,5,18,{3860,8,3864,1,7067,4},1}, -- Goblin Mining Helmet
-    [6939] = {10577,1,5,30,{10577,1,3860,1,10505,3},1}, -- Goblin Mortar
+    [6939] = {10577,1,5,30,{10559,2,3860,4,10505,5,10558,1,7068,1},1}, -- Goblin Mortar
     [6947] = {10585,1,5,25,{10561,1,3860,2,4389,1,10560,1},0}, -- Goblin Radio
     [4927] = {7189,1,5,35,{10026,1,10559,2,4234,4,9061,2,10560,1},1}, -- Goblin Rocket Boots
     [6938] = {10644,1,5,70,{10648,1,10647,1},1}, -- Goblin Rocket Fuel Recipe
@@ -5007,7 +5007,7 @@ D.recipes = {
     [2396] = {4325,1,12,95,{4305,4,4291,1,4337,2},1}, -- Boots of the Enchanter
     [49951] = {217253,1,12,90,{4305,4,4291,1,4337,2},1}, -- Boots of the Enchanter
     [10441] = {14156,1,12,8,{14048,8,14342,12,14344,2,249429,5,249428,5,249431,8,14341,2},1}, -- Bottomless Bag
-    [51430] = {228994,1,12,90,{14048,8,14342,12,14344,2,249429,5,249428,5,249431,8,14341,2},1}, -- Bottomless Bag
+    [51430] = {228994,1,12,90,{14048,8,14342,12,14344,2,17012,2,14341,2},1}, -- Bottomless Bag
     [55550] = {254139,1,12,99,{14048,8,14342,4,14344,2,249427,5,14341,2,249428,5,249429,5},1}, -- Bottomless Reagent Bag
     [2403] = {4332,1,12,94,{4305,1,4341,1,2321,1},1}, -- Bright Yellow Shirt
     [10417] = {14103,1,12,17,{14048,4,3577,2,14341,1},1}, -- Brightcloth Cloak

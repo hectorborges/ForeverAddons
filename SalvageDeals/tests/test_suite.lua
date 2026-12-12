@@ -47,6 +47,16 @@ end
 ns:DB()
 ns.Catalog:Load()
 
+-- Distinct recipes that share an output must keep their own ingredients.
+do
+    local recipes = ns.Data.recipes
+    ok(recipes[9950][5][1] == 12803, "Life to Earth uses Living Essence")
+    ok(recipes[9947][5][1] == 12808, "Undeath to Water uses Essence of Undeath")
+    ok(recipes[49969][5][3] == 11135, "Greater Mystic Wand uses Greater Mystic Essence")
+    ok(recipes[6939][5][1] == 10559, "crafting the mortar uses a tube, separate from reloading")
+    ok(recipes[51430][5][7] == 17012, "seasonal Bottomless Bag uses Core Leather")
+end
+
 ok(ns:Settings().minProfit == 100, "profit floor defaults to one silver", ns:Settings().minProfit)
 ok(ns:Settings().minMargin == 0.10, "margin floor defaults to 10%", ns:Settings().minMargin)
 ns.UI:OnLogin()
@@ -189,7 +199,7 @@ ns.Catalog:Build()
 ok(database.client[990001] == nil, "a recipe read on an older client build is dropped")
 database.client[990002] = {
     item = 10504, made = 1, prof = "Engineering", cat = "Misc",
-    r = { { 4304, 8 } }, learned = true, at = time(), build = ns:RecipeStamp(),
+    r = { { 4304, 3 }, { {4304}, 5 } }, learned = true, at = time(), build = ns:RecipeStamp(),
 }
 ns.Catalog:Build()
 ok(database.client[990002] ~= nil, "a recipe read on this client build is kept")
@@ -199,6 +209,8 @@ for _, record in ipairs(ns.Catalog:Records()) do
 end
 ok(verifiedRow and verifiedRow.source == "client" and verifiedRow.available == true,
     "the verified row wins and is in this build")
+ok(#verifiedRow.reagents == 1 and verifiedRow.reagents[1].count == 8,
+    "repeated slots share one price ladder")
 database.client[990002] = nil
 ns.Catalog:Build()
 
@@ -473,7 +485,7 @@ ok(cost == 400, "ladder cost for 3", cost)
 local exact, exactFilled, _, exactThin = ns.Prices:Depth(5000, 5)
 ok(exact == 800 and exactFilled == 5 and exactThin == false, "ladder covers 5 exactly", exact)
 local deep, filled, _, thin = ns.Prices:Depth(5000, 10)
-ok(filled == 10, "ladder reports how much it covered", filled)
+ok(filled == 5, "ladder reports actual coverage, excluding extrapolated units", filled)
 ok(thin == true, "ladder marks a thin market")
 ok(near(deep, 1800), "thin units use the deepest seen price", deep)
 local noneItem = ns.Prices:Depth(999999, 3)
@@ -513,6 +525,106 @@ if row then
     ok(row.confidence == 3, "fresh prices are high confidence", row.confidence)
     ok(row.vendorProfit ~= nil, "vendor floor computed")
 end
+
+-- Buying the item outright is ranked beside making it, on the same value and
+-- its own cost: what the auction house asks for one of them.
+local function findKindRow(itemID, kind)
+    for _, candidate in ipairs(ns.Model:Visible()) do
+        if candidate.itemID == itemID and (candidate.kind or "craft") == kind then return candidate end
+    end
+    for _, candidate in ipairs(ns.Model.rows) do
+        if candidate.itemID == itemID and (candidate.kind or "craft") == kind then return candidate end
+    end
+    return nil
+end
+ns:DB().prices[10504] = { low = 2000, levels = { { price = 2000, qty = 50 } }, at = time() }
+ns.Model:Rebuild()
+local buyRow = ns.Model:RowByKey("buy:10504")
+ok(buyRow ~= nil, "a priced item gets a buy row")
+if buyRow then
+    ok(buyRow.kind == "buy", "and it is marked as a buy", buyRow.kind)
+    ok(buyRow.cost == 2000, "costing the auction price of one", buyRow.cost)
+    ok(near(buyRow.deNet, 9000 * 0.95), "with the same disenchant value", buyRow.deNet)
+    ok(near(buyRow.profit, 9000 * 0.95 - 2000), "and profit over that price", buyRow.profit)
+    ok(near(buyRow.margin, (9000 * 0.95 - 2000) / 2000, 0.001), "margin over that price", buyRow.margin)
+end
+local craftRow = findKindRow(10504, "craft")
+ok(craftRow ~= nil and craftRow.kind == "craft", "the craft row is still beside it")
+ok(craftRow ~= nil and buyRow ~= nil and craftRow.key ~= buyRow.key, "the two rows are distinct")
+ok(craftRow ~= nil and craftRow.cost ~= buyRow.cost, "with different costs", craftRow and craftRow.cost)
+
+ns:DB().settings.showBuys = false
+ns.Model:Rebuild()
+ok(ns.Model:RowByKey("buy:10504") == nil, "turning buying off removes the row")
+ok(findKindRow(10504, "craft") ~= nil, "and keeps the craft")
+ns:DB().settings.showBuys = true
+ns:DB().prices[10504] = nil
+ns.Model:Rebuild()
+ok(ns.Model:RowByKey("buy:10504") == nil, "an item with no price has nothing to buy")
+
+-- Break-even, and how much of it is buyable under that ceiling.
+ns:DB().prices[10504] = {
+    low = 2000,
+    levels = { { price = 2000, qty = 5 }, { price = 9000, qty = 5 } },
+    at = time(),
+}
+ns.Model:Rebuild()
+local ceilingBuy = ns.Model:RowByKey("buy:10504")
+ok(ceilingBuy ~= nil, "the buy row is back for the ceiling checks")
+if ceilingBuy then
+    ok(near(ceilingBuy.breakEven, 9000 * 0.95), "break-even is the value net of the cut", ceilingBuy.breakEven)
+    ok(ceilingBuy.affordUnits == 5, "only the units under break-even count", ceilingBuy.affordUnits)
+    ok(ceilingBuy.affordCost == 10000, "and their cost is the cheap part of the ladder", ceilingBuy.affordCost)
+    ok(near(ceilingBuy.best, ceilingBuy.profit * ceilingBuy.margin), "best is profit times margin", ceilingBuy.best)
+end
+local ceilingCraft = findKindRow(10504, "craft")
+ok(ceilingCraft and near(ceilingCraft.breakEven, 9000 * 0.95),
+    "a craft's break-even is the same value", ceilingCraft and ceilingCraft.breakEven)
+ok(ceilingCraft and ceilingCraft.affordUnits == 5,
+    "and it knows how much of its own item is under that price", ceilingCraft and ceilingCraft.affordUnits)
+
+-- The stop price holds the ceiling to the margin floor the player set.
+ns:DB().settings.minMargin = 0.10
+ns.Model:Rebuild()
+local stopped = ns.Model:RowByKey("buy:10504")
+ok(stopped ~= nil, "the buy row survives a margin floor")
+ok(stopped and near(stopped.stopPrice, (9000 * 0.95) / 1.10, 0.01),
+    "stop price is the value divided by one plus the floor", stopped and stopped.stopPrice)
+ok(stopped and stopped.affordUnits == 5, "and only the units under it count", stopped and stopped.affordUnits)
+ok(stopped and stopped.marginFloor == 0.10, "the floor it used is on the row")
+ns:DB().settings.minMargin = 0
+ns.Model:Rebuild()
+
+-- A buy row is an auction house flip: the recipe filters do not apply to it.
+ns:DB().settings.knownOnly = true
+ns.Model:Rebuild()
+local buySurvives = false
+for _, entry in ipairs(ns.Model:Visible()) do
+    if entry.key == "buy:10504" then buySurvives = true end
+end
+ok(buySurvives, "a buy row survives 'Recipes I know'")
+ns:DB().settings.knownOnly = false
+
+-- The explainer names the filter that hid a row.
+local filterState = {
+    inGameOnly = true, profession = "", quality = 0, knownOnly = false,
+    hideThin = false, search = "", onlyProfitable = false,
+    minMargin = 0, minProfit = 0, maxCost = 0,
+}
+ns.Model:Rebuild()
+local explained = findKindRow(10504, "craft")
+local quiet = ns.Model.WhyExcluded(explained, filterState)
+ok(#quiet == 0, "a visible row has no reasons", #quiet)
+filterState.minMargin = 0.9
+local loud = ns.Model.WhyExcluded(explained, filterState)
+ok(#loud == 1, "a margin floor is one reason", #loud)
+ok(loud[1] and loud[1]:find("margin", 1, true) ~= nil, "and it says margin", loud[1])
+filterState.minMargin = 0
+filterState.search = "no such thing"
+local searched = ns.Model.WhyExcluded(explained, filterState)
+ok(searched[1] and searched[1]:find("search", 1, true) ~= nil, "the search box is named", searched[1])
+ns:DB().prices[10504] = nil
+ns.Model:Rebuild()
 
 -- A cut set to 0 must raise the DE value by exactly 5%.
 ns:DB().settings.cut = 0
@@ -735,7 +847,10 @@ if spreadItem then
         spread and spread.source)
     ok(spread and near(spread.rows[1].perCast, 3), "and keeps the measured average",
         spread and spread.rows[1].perCast)
+    local prior = ns:DB().meta.learned or 0
+    ns:DB().meta.learned = prior + 2
     ok(ns.Learn:Forget(spreadItem.id), "one item can be forgotten")
+    ok(ns:DB().meta.learned == prior, "forgetting an item removes all its samples from the count")
     local afterForget = ns.Disenchant:Estimate(spreadItem.id)
     ok(afterForget and afterForget.source == "table", "forgetting restores the table",
         afterForget and afterForget.source)
@@ -914,6 +1029,84 @@ if #visible > 0 then
         ns:SetSetting("salvager", true)
         ns.UI:RefreshSidebar()
         ok(check:GetChecked() == true, "and ticking it back")
+    end
+
+    -- The KIND column: every row says whether you would make it or buy it.
+    ok(ns.UI.positions and ns.UI.positions.kind ~= nil, "the KIND column is laid out")
+    local pooled = ns.UI.rowPool and ns.UI.rowPool[1]
+    ok(pooled ~= nil and pooled.kind ~= nil, "rows carry a kind label")
+    if pooled then
+        local sawCraft = false
+        for _, row in ipairs(ns.UI.rowPool or {}) do
+            local entry = row.row
+            if type(entry) == "table" and (entry.kind or "craft") == "craft"
+                and row.kind:GetText() == "Craft" then
+                sawCraft = true
+                break
+            end
+        end
+        ok(sawCraft, "a craft row says Craft")
+    end
+
+    -- With a priced item, its buy row is in the list and says so.
+    local priced
+    for _, entry in ipairs(ns.Model:Visible()) do
+        if (entry.kind or "craft") == "craft" then priced = entry break end
+    end
+    if priced then
+        ns:DB().prices[priced.itemID] = { low = 1000, levels = { { price = 1000, qty = 10 } }, at = time() }
+        ns.Model:Rebuild()
+        ns.UI:RefreshRows()
+        local sawBuy = false
+        for _, row in ipairs(ns.UI.rowPool or {}) do
+            local entry = row.row
+            if type(entry) == "table" and entry.kind == "buy" and row.kind:GetText() == "Buy" then
+                sawBuy = true
+                break
+            end
+        end
+        ok(sawBuy, "a buy row says Buy")
+        ns:DB().prices[priced.itemID] = nil
+        ns.Model:Rebuild()
+        ns.UI:RefreshRows()
+    end
+
+    -- The BEST column: profit times margin, scaled to the best row on screen.
+    ok(ns.UI.positions and ns.UI.positions.best ~= nil, "the BEST column is laid out")
+    local sawScore, sawTop = false, false
+    for _, row in ipairs(ns.UI.rowPool or {}) do
+        local entry = row.row
+        if type(entry) == "table" and entry.best and row.best then
+            local text = row.best:GetText()
+            if text == "100" then sawTop = true end
+            if type(text) == "string" and text:match("^%d+$") then sawScore = true end
+        end
+    end
+    ok(sawScore, "best scores are painted")
+    ok(sawTop, "the best row scores 100")
+
+    -- The buy button: only on a buy row, offering the count that is under the
+    -- stop price.
+    local buyEntry
+    for _, entry in ipairs(ns.Model:Visible()) do
+        if entry.kind == "buy" then buyEntry = entry break end
+    end
+    if buyEntry then
+        ns.UI:SelectRow(buyEntry)
+        ns.UI:RefreshDetail()
+        local button = ns.UI.frame.detail.buyItem
+        ok(button ~= nil, "the detail panel has a buy button")
+        ok(button:IsShown(), "shown on a buy row")
+        ok(tostring(button:GetText()):find("Buy", 1, true) ~= nil, "and says Buy", button:GetText())
+        local craftEntry
+        for _, entry in ipairs(ns.Model:Visible()) do
+            if (entry.kind or "craft") == "craft" then craftEntry = entry break end
+        end
+        if craftEntry then
+            ns.UI:SelectRow(craftEntry)
+            ns.UI:RefreshDetail()
+            ok(not button:IsShown(), "hidden on a craft row")
+        end
     end
 
     -- The selection must survive a rebuild even though rows are rebuilt.
@@ -1171,10 +1364,123 @@ ns.Prices:Cancel()
 ns.Prices:Enqueue({}, "replace")
 ok(ns.Prices:ScanAll(false) == true, "a full scan starts")
 ok(ns.FastScan:IsRunning(), "and it browses the auction house", ns.FastScan:IsRunning())
+ok(not ns.Prices:ScanAll(false) and not ns.Prices:Enqueue({4304}, "replace"),
+    "a second scan cannot interfere with the browse queries")
 ns.Prices:Cancel()
 ok(not ns.FastScan:IsRunning(), "cancel stops the browse pass")
 ok(ns.Prices:IsScanning() == false, "and the window is idle again")
 ns.FastScan:Reset()
+
+--------------------------------------------------------------------------------
+-- Numerical edge cases
+--------------------------------------------------------------------------------
+do
+    ok(ns.QualityName(0) == "Poor" and ns.QualityName(3) == "Rare", "quality is zero-based")
+    local function planned(id)
+        for _, itemID in ipairs(ns.Catalog:PricePlan(false)) do if id == itemID then return true end end
+    end
+    ns:Settings().view, ns:Settings().showBuys = "salvage", true
+    ok(planned(10504), "a finished item that is not a reagent is scanned for buy rows")
+    ns:Settings().showBuys = false
+    ok(not planned(10504) and planned(11178), "materials still get scanned with buy rows hidden")
+    ns:Settings().showBuys = true
+    local levels = {}
+    for i = 1, 41 do levels[i] = { price = i, qty = 1 } end
+    local book = ns.Prices.BuildLadder(levels, 41, 41, 861)
+    ns.Prices:Set(5000, book)
+    local amount, real, _, partial = ns.Prices:Depth(5000, 41)
+    ok(book.truncated and real == 40 and partial and amount == 860, "capped book marks extrapolation")
+    ok(ns.Prices:Affordable(5000, 40) == 40, "expensive tail cannot inflate cheap supply")
+
+    ns:Measured()[10504] = { casts = 4, mats = { [14344] = 4 } }
+    local fixed = ns.Disenchant:Estimate(10504)
+    ok(fixed.source == "table" and fixed.rows[1].itemID == 11178, "wrong shard rejected even at one per cast")
+    ns:Measured()[10504] = nil
+
+    local s = ns:Settings()
+    s.view, s.sort, s.desc, s.showBuys = "salvage", "best", false, true
+    s.onlyProfitable, s.minMargin, s.minProfit, s.maxCost = false, 0, 0, 0
+    s.search, s.quality, s.profession, s.knownOnly, s.cut = "", 0, "", false, 0.05
+    local recipes = {}
+    for i = 1, 30 do
+        recipes[i] = { recipeID=i, itemID=10504, made=3, profession="Engineering",
+            reagents={ { ids={4304,1529}, count=2 } } }
+    end
+    local original = ns.Catalog.Records
+    ns.Catalog.Records = function() return recipes end
+    ns.Prices:Set(11178, {low=101, levels={{price=101,qty=3}}, at=time()-90000})
+    ns.Prices:Set(10504, {low=90, levels={{price=90,qty=2},{price=96,qty=10}}})
+    ns.Prices:Set(4304, {low=1, levels={{price=1,qty=1}}})
+    ns.Prices:Set(1529, {low=200, levels={{price=200,qty=2}}})
+    ns.Model:Rebuild()
+    local craft, buy = ns.Model:Row(1), ns.Model:RowByKey("buy:10504")
+    ok(craft.cost == 400 and craft.costComplete, "available alternative beats a short quote")
+    ok(near(craft.deNet, 287.85) and near(craft.deGross, 303), "three outputs priced per craft")
+    ok(near(buy.deNet, 95.95) and near(buy.deGross, 101), "buy row remains per item")
+    ok(craft.breakEven == 287 and buy.breakEven == 95, "whole-copper ceilings round down")
+    ok(craft.affordUnits == 2 and buy.affordUnits == 2, "only affordable individual items count")
+    ok(craft.best < 0 and buy.best > 0, "a loss cannot win the BEST ranking")
+    ok(craft.flags.old and buy.flags.old and buy.confidence < 3, "stale shard affects both routes")
+    ok(ns.Model:Counts().priced == ns.Model:Counts().total, "priced count includes buy rows")
+    ok(#ns.Model:Visible() == 31 and ns.Model:Visible()[31].kind == "buy", "reverse sorting remains strict on ties")
+    s.view = "vendor"
+    ns.Prices:Set(10504, {low=7000, levels={{price=7000,qty=2},{price=8000,qty=10}}})
+    ns.Model:Rebuild()
+    craft, buy = ns.Model:Row(1), ns.Model:RowByKey("buy:10504")
+    ok(craft.breakEven == 3*7770 and craft.affordUnits == 2, "vendor limit is per item")
+    ok(buy.vendorProfit == 770 and buy.confidence == 3, "vendor floor for a buy row ignores stale DE")
+    ns.Catalog.Records = original
+
+    ns.FastScan:Reset()
+    SetMockBrowse({ {
+        {itemKey={itemID=4304}, minPrice=6000, totalQuantity=20},
+        {itemKey={itemID=1529}, buyoutAmount=8000, quantity=2},
+    } })
+    ns.Prices:Set(3864, {low=10, levels={{price=10,qty=1}}}, "browse")
+    ns.FastScan:Start({4304,1529,3864})
+    runBrowsePass()
+    ok(ns.Prices:Unit(4304) == 6000 and ns.Prices:Get(4304).units == 20,
+        "summary price stays per unit even above the vendor floor, without duplicate slices")
+    ok(ns.Prices:Unit(1529) == 4000, "a separate lot on the same pass keeps its own price convention")
+    ok(not ns.Prices:Get(3864), "a vanished browse price is retired too")
+    ns.Prices:Cancel()
+    local read = C_AuctionHouse.GetCommoditySearchResultInfo
+    C_AuctionHouse.GetCommoditySearchResultInfo = function(_, i)
+        return {unitPrice=50, quantity=10, numOwnerItems=i==1 and 7 or 10, containsOwnerItem=true}
+    end
+    ns.Prices:Enqueue({4304}, "replace")
+    handler(driver, "COMMODITY_SEARCH_RESULTS_UPDATED", 4304)
+    FlushMockTimers()
+    ok(ns.Prices:Get(4304).units == 3, "aggregate listing excludes only owned units")
+    C_AuctionHouse.GetCommoditySearchResultInfo = read
+    SetMockCommodity(4304, {})
+    ns.Prices:Enqueue({4304}, "replace")
+    handler(driver, "COMMODITY_SEARCH_RESULTS_UPDATED", 4304)
+    FlushMockTimers()
+    ok(not ns.Prices:Get(4304), "complete empty search retires an earlier quote")
+    ok(ns.Prices:State().done == 0 and ns.Prices:State().failed == 1,
+        "an unavailable item does not count as priced")
+end
+
+do
+    -- Finished items can bring a price plan above the old 40-category cap.
+    local original, ids, rows = ns.Item, {}, {}
+    ns.Item = function(self, id)
+        if id > 910000 then return {classID=4, clientSubclassID=id-910000} end
+        return original(self, id)
+    end
+    for i = 1, 45 do
+        ids[i] = 910000 + i
+        rows[i] = {itemKey={itemID=ids[i]}, minPrice=i, totalQuantity=2}
+    end
+    SetMockBrowse({rows})
+    ns.FastScan:Start(ids)
+    runBrowsePass()
+    ns.Item = original
+    ok(MockBrowseRequests() == 45, "fast scans reach all categories in a large price plan")
+    local last = ns.Prices:Get(ids[45])
+    ok(last and last.complete and last.units == 2, "repeated snapshots do not inflate available units")
+end
 
 --------------------------------------------------------------------------------
 -- Report

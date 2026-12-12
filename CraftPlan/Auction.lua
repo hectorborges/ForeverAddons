@@ -383,11 +383,10 @@ function Auction:OnSearchResults(eventItemID)
         for index = 1, math.min(total, 50) do
             local row
             pcall(function() row = C_AuctionHouse.GetCommoditySearchResultInfo(search.itemID, index) end)
-            if row then
-                count = count + (row.quantity or 0)
-                if row.unitPrice and row.unitPrice > 0 then
-                    cheapest = math.min(cheapest or row.unitPrice, row.unitPrice)
-                end
+            local unit, quantity = ns.Price:Listing(row, true)
+            if unit then
+                count = count + quantity
+                cheapest = math.min(cheapest or unit, unit)
             end
         end
     else
@@ -396,10 +395,10 @@ function Auction:OnSearchResults(eventItemID)
         for index = 1, math.min(total, 50) do
             local row
             pcall(function() row = C_AuctionHouse.GetItemSearchResultInfo(search.key, index) end)
-            if row and row.buyoutAmount and row.quantity and row.quantity > 0 then
-                count = count + row.quantity
-                local unit = row.buyoutAmount / row.quantity
-                if unit > 0 then cheapest = math.min(cheapest or unit, unit) end
+            local unit, quantity = ns.Price:Listing(row, false)
+            if unit then
+                count = count + quantity
+                cheapest = math.min(cheapest or unit, unit)
             end
         end
     end

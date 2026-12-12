@@ -30,6 +30,8 @@ local defaults = {
     ceilingCopper = 0,        -- the per-craft ceiling itself, in copper
     ceilingTotalCopper = 0,   -- optional cap on the whole batch, in copper
     ownedFree = false,        -- count owned reagents as free in the best batch
+    salvager = true,          -- count the Arcane Salvager buff on greens
+    salvagerBonus = 0.5,      -- its chance of one more dust/essence, 0..1
 }
 
 local function CopyDefaults(source, target)
@@ -220,7 +222,7 @@ end
 
 --- Copper amount as the client's own gold/silver/copper string.
 function ns:Money(value)
-    value = math.max(0, math.floor(tonumber(value) or 0))
+    value = math.max(0, math.floor((tonumber(value) or 0) + 1e-7))
     if GetCoinTextureString then
         return GetCoinTextureString(value)
     end
@@ -271,6 +273,32 @@ end
 function ns:SetCheckMail(enabled)
     self:DB().checkMail = enabled and true or false
     self:RequestRefresh()
+end
+
+--------------------------------------------------------------------------------
+-- The Arcane Salvager
+--
+-- On a green item the buff gives the material that dropped a second roll: one
+-- more dust or essence at a chance.  It is a setting because that chance is a
+-- community estimate, and because a player who disenchants without the
+-- salvager should see the plain table.
+--------------------------------------------------------------------------------
+
+function ns:Salvager()
+    return self:DB().salvager ~= false
+end
+
+function ns:SetSalvager(enabled)
+    self:DB().salvager = enabled and true or false
+    if self.Disenchant and self.Disenchant.Invalidate then self.Disenchant:Invalidate() end
+    self:RequestRefresh()
+end
+
+function ns:SalvagerBonus()
+    local bonus = tonumber(self:DB().salvagerBonus)
+    if not bonus or bonus < 0 then bonus = 0.5 end
+    if bonus > 1 then bonus = bonus / 100 end
+    return math.min(1, bonus)
 end
 
 --------------------------------------------------------------------------------
@@ -1070,13 +1098,14 @@ function ns:Debug()
     end
     if self.Market and self.Market.Debug then self.Market:Debug() end
     if self.Profit and self.Profit.Analyze then
-        local bill = self.Bill and self.Bill:Build(self:SelectedRecipeID(), self:Quantity())
-        local profit = bill and self.Profit:Analyze(bill)
+        local db = self:DB()
+        local bill = self.Bill and self.Bill:Build(self:SelectedRecipeID(), self:Quantity(), db.ownedFree)
+        local profit = bill and self.Profit:Analyze(bill, db.ownedFree)
         if profit then
-            self:Print(("profit: route=%s value=%s cut=%d%% full=%s sell=%s de=%s"):format(
+            self:Print(("profit: route=%s value=%s cut=%g%% full=%s sell=%s de=%s"):format(
                 tostring(profit.bestRoute), tostring(profit.bestProfit),
-                math.floor(profit.cut * 100 + 0.5),
-                self:Money(profit.fullCost),
+                profit.cut * 100,
+                profit.fullCostComplete and self:Money(profit.fullCost) or "?",
                 profit.sellProfit and self.Profit:RouteText("sell", profit.sellProfit) or "?",
                 profit.deProfit and self.Profit:RouteText("disenchant", profit.deProfit) or "?"))
             if profit.disenchant then
@@ -1087,7 +1116,8 @@ function ns:Debug()
             else
                 self:Print("  de: " .. tostring(profit.deReason or "unavailable"))
             end
-            local best, reason = self.Profit:BestCrafts(bill)
+            local best, reason = self.Profit:BestCrafts(bill, nil, db.ceilingOn and db.ceilingCopper,
+                db.ownedFree, db.ceilingOn and db.ceilingTotalCopper)
             if best then
                 self:Print(("  best batch: %d crafts, %s, profit=%s, material cap=%s, affordable cap=%s"):format(
                     best.crafts, tostring(best.route), self:Money(best.profit),
@@ -1180,6 +1210,19 @@ local function HandleCommand(input)
     elseif command == "checkmail" then
         ns:SetCheckMail(not ns:CheckMail())
         ns:Print("Counting the mailbox: " .. (ns:CheckMail() and "yes" or "no, bags only"))
+    elseif command == "salvager" then
+        local mode, value = (rest or ""):match("^(%S*)%s*(.*)$")
+        mode, value = (mode or ""):lower(), tonumber(value)
+        if mode == "on" or mode == "off" then
+            ns:SetSalvager(mode == "on")
+        elseif mode == "bonus" and value then
+            ns:DB().salvagerBonus = math.max(0, math.min(100, value)) / 100
+            if ns.Disenchant and ns.Disenchant.Invalidate then ns.Disenchant:Invalidate() end
+            ns:RequestRefresh()
+        end
+        ns:Print(("Arcane Salvager buff: %s, %g%% chance of one extra dust or essence on greens - /cp salvager on|off, /cp salvager bonus <pct>"):format(
+            ns:Salvager() and "counted" or "ignored",
+            ns:SalvagerBonus() * 100))
     elseif command == "trace" then
         local db = ns:DB()
         db.trace = not db.trace
@@ -1282,11 +1325,10 @@ local function HandleCommand(input)
         local value = tonumber(rest)
         if value and value >= 0 and value <= 50 then
             ns:DB().ahCut = value
-            ns:Print(("Auction house cut for profit: %d%%"):format(math.floor(value + 0.5)))
+            ns:Print(("Auction house cut for profit: %g%%"):format(value))
             ns:RequestRefresh()
         else
-            ns:Print(("Auction house cut is %d%%; use /cp cut <0-50>."):format(
-                math.floor(ns.Profit:CutPercent() + 0.5)))
+            ns:Print(("Auction house cut is %g%%; use /cp cut <0-50>."):format(ns.Profit:CutPercent()))
         end
     elseif command == "mail" then
         if ns.MailUI then ns.MailUI:Toggle() end

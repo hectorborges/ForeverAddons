@@ -44,7 +44,7 @@ FEED_URL = "https://auctionhouse.tk.gg/api/recipes"
 SITE_URL = "https://wowforever.be/tradeskills/forever/%s/recipes/"
 # Bump the stamp whenever Data.lua is regenerated: saved client recipe reads are
 # invalidated by a change, so an updated file never loses to an older read.
-STAMP = "2026-12-09"
+STAMP = "2026-12-11"
 CLIENT_BUILD = "1.60.1.70862"
 
 PROFESSION_SLUG = {
@@ -165,6 +165,27 @@ def normalize(text):
 # Merge
 # ---------------------------------------------------------------------------
 
+def select_variant(options, record):
+    """Different recipes can share the output, even within one profession."""
+    if not options:
+        return None
+    if len(options) == 1:
+        return options[0]
+    name = normalize(record.get("name"))
+    named = [row for row in options if normalize(row["name"]) == name]
+    candidates = named or options
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # Same-name seasonal variants can differ by only one reagent. Use the
+    # older feed to identify the variant, but take counts from the client.
+    ids = sorted(int(r[0]) for r in record.get("r") or [])
+    matches = [row for row in candidates if sorted(r[0] for r in row["reagents"]) == ids]
+    if len(matches) == 1:
+        return matches[0]
+    return candidates[0]
+
+
 def main():
     refresh = "--refresh" in sys.argv
     os.makedirs(BUILD, exist_ok=True)
@@ -203,10 +224,10 @@ def main():
         candidate = None
         if output and site_items.get(output):
             options = [row for row in site_items[output] if row["prof"] == slug]
-            candidate = options[0] if options else None
+            candidate = select_variant(options, record)
         if candidate is None and slug:
             options = site_names.get((slug, normalize(record.get("name"))))
-            candidate = options[0] if options else None
+            candidate = select_variant(options, record)
 
         flat = []
         if candidate is not None:

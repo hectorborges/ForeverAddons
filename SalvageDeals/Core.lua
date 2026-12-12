@@ -10,7 +10,7 @@ local ADDON, ns = ...
 ns = ns or {}
 
 ns.name = ADDON
-ns.version = "1.4.0"
+ns.version = "1.7.0"
 ns.prefix = "|cffd8b25cSalvage Deals|r"
 
 -- Auction house cut on a sale.  Deposits are ignored everywhere: they are
@@ -40,6 +40,8 @@ local DEFAULTS = {
         -- Copper. 100 = one silver: copper-level "profits" are noise, not deals.
         minProfit = 100,
         maxCost = 0,          -- copper, 0 = no cap
+        -- Rank "buy it and break it down" beside "make it and break it down".
+        showBuys = true,
         autoScan = true,
         -- Price the book with one browse sweep of the auction house instead of
         -- one throttled search per material.  /sd scan full forces the exact
@@ -306,6 +308,20 @@ function ns:DB()
                 had, had == 1 and "" or "s"))
         end
     end
+    -- Old capped ladders merged every dearer listing into level 40. Only
+    -- one unit is certain there. Keep the other levels and flag the tail.
+    if not db.meta.depthChecked then
+        for _, record in pairs(db.prices) do
+            if type(record) == "table" then
+                if record.source == "browse" then record.summary = true end
+                if record.levels and #record.levels == 40 and record.truncated == nil then
+                    record.levels[40].qty = 1
+                    record.truncated = true
+                end
+            end
+        end
+        db.meta.depthChecked = true
+    end
     -- One-time migration: the profit floor used to default to 0, so an existing
     -- profile would keep showing copper-level profits after the default moved to
     -- one silver.  Only touch it once, and only if it is still the old default.
@@ -469,8 +485,14 @@ function ns:Item(itemID)
     -- item that simply has not been requested yet.
     local instant = C_ItemAPI and C_ItemAPI.GetItemInfoInstant
     if type(instant) == "function" then
-        local ok, known = pcall(instant, itemID)
-        if ok then record.clientKnown = known ~= nil end
+        local ok, known, _, subtype, _, _, classID, subclassID = pcall(instant, itemID)
+        if ok then
+            record.clientKnown = known ~= nil
+            record.classID = tonumber(classID) or record.classID
+            record.clientSubclassID = tonumber(subclassID)
+            record.subclassID = record.clientSubclassID or record.subclassID
+            if ns.IsText(subtype) then record.subclassName = subtype end
+        end
     end
 
     local info
@@ -491,6 +513,7 @@ function ns:Item(itemID)
         -- put the numeric classIDs at 12/13; prefer the numbers when present.
         record.classID = tonumber(info[12]) or tonumber(info[6]) or record.classID
         record.subclassID = tonumber(info[13]) or record.subclassID
+        record.clientSubclassID = tonumber(info[13]) or record.clientSubclassID
         -- Slot 7 is the subclass name; it is the only reliable way to tell a
         -- wand from a dagger on this client.
         if ns.IsText(info[7]) then record.subclassName = info[7] end
@@ -565,12 +588,13 @@ function ns.QualityColor(quality)
 end
 
 function ns.QualityName(quality)
-    return ({"Poor", "Common", "Uncommon", "Rare", "Epic", "Legendary", "Artifact", "Heirloom"})[tonumber(quality) or 1]
+    return ({"Poor", "Common", "Uncommon", "Rare", "Epic", "Legendary", "Artifact", "Heirloom"})[(tonumber(quality) or 1) + 1]
         or "Common"
 end
 
 --- Wands cannot be disenchanted on this client, whatever their quality.
 function ns.IsWand(item)
+    if item and item.classID == 2 and item.clientSubclassID == 19 then return true end
     local name = item and item.subclassName
     return ns.IsText(name) and name:lower():find("wand", 1, true) ~= nil
 end

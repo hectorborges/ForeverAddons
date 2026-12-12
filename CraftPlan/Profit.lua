@@ -68,9 +68,11 @@ function Profit:EntryValue(entry, quantity, skipDepth)
     if not used then return nil end
 
     local age
-    for _, itemID in ipairs(entry.itemIDs or { entry.itemID }) do
-        local value = ns.Price.Age and ns.Price:Age(itemID)
-        if value and (not age or value > age) then age = value end
+    if not book.vendor or book.merged then
+        for _, itemID in ipairs(entry.itemIDs or { entry.itemID }) do
+            local value = ns.Price.Age and ns.Price:Age(itemID)
+            if value and (not age or value > age) then age = value end
+        end
     end
 
     return {
@@ -79,6 +81,8 @@ function Profit:EntryValue(entry, quantity, skipDepth)
         depth = not skipDepth and ns.Market:Depth(book.levels) or nil,
         commodity = book.commodity and true or false,
         merged = book.merged and true or false,
+        vendor = book.vendor,
+        estimated = book.estimated,
     }
 end
 
@@ -113,6 +117,7 @@ function Profit:Analyze(bill, useOwned)
     result.crafts = tonumber(bill.crafts) or 0
     result.outputCount = tonumber(bill.outputCount) or result.crafts
     result.outputItemID = bill.outputItemID
+    result.reagentsPending = bill.reagentsPending
 
     local fullMissing, cashMissing = 0, 0
     local oldest
@@ -125,6 +130,7 @@ function Profit:Analyze(bill, useOwned)
             if full then
                 result.fullCost = result.fullCost + full.total
                 if full.partial then result.materialPartial = true end
+                if full.estimated then result.vendorEstimate = true end
                 if full.age and (not oldest or full.age > oldest) then oldest = full.age end
             else
                 fullMissing = fullMissing + 1
@@ -145,15 +151,16 @@ function Profit:Analyze(bill, useOwned)
     end
     result.fullMissing = fullMissing
     result.cashMissing = cashMissing
-    result.fullCostComplete = fullMissing == 0 and not result.currencyCost
-    result.cashCostComplete = cashMissing == 0 and not result.cashPartial
-    result.costKnown = result.fullCostComplete
+    local valid = not result.currencyCost and not result.reagentsPending
+    result.fullCostComplete = valid and fullMissing == 0
+    result.cashCostComplete = valid and cashMissing == 0 and not result.cashPartial
 
     -- Which cost answers the question this window is asking.  "Owned free" is
     -- cash: the shortfall checkout, with everything already owned costing zero.
     local owned = useOwned and true or false
     local basisCost = owned and result.cashCost or result.fullCost
-    local basisComplete = owned and result.cashCostComplete or result.fullCostComplete
+    local basisComplete = (owned and result.cashCostComplete) or (not owned and result.fullCostComplete)
+    result.costKnown = basisComplete
     result.costBasis = owned and "cash" or "full"
 
     -- Selling the crafted item ------------------------------------------------
@@ -240,7 +247,7 @@ function Profit:Analyze(bill, useOwned)
         result.bestUncertain = source ~= "item"
             and (source ~= "measured" or (result.disenchant.samples or 0) < 10)
     end
-    if result.materialPartial then result.bestUncertain = true end
+    if (not owned and result.materialPartial) or result.vendorEstimate then result.bestUncertain = true end
 
     result.available = bestProfit ~= nil
     result.stale = oldest ~= nil and oldest > (ns.Price and ns.Price.FRESH_FOR or 600)
@@ -249,8 +256,10 @@ function Profit:Analyze(bill, useOwned)
 
     -- Plain-language warnings ------------------------------------------------
     local notes = result.notes
+    if result.reagentsPending then notes[#notes + 1] = "Waiting for the full recipe." end
+    if result.vendorEstimate then notes[#notes + 1] = "Some vendor prices are estimates. Visit the merchant to confirm." end
     if result.alternatives then
-        notes[#notes + 1] = "Interchangeable reagents are priced from the cheapest one available."
+        notes[#notes + 1] = "Interchangeable reagents use the cheapest available mix."
     end
     if fullMissing > 0 then
         notes[#notes + 1] = ("%d reagent%s have no price."):format(fullMissing,
@@ -339,9 +348,11 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         return nil, "no crafted output"
     end
 
-    local one = self:Analyze(unitBill)
+    if unitBill.reagentsPending then return nil, "waiting for the full recipe" end
+    local one = self:Analyze(unitBill, ownFree)
     if one.currencyCost then return nil, "currency costs not supported" end
-    if not one.fullCostComplete then return nil, "missing reagent prices" end
+    if ownFree and one.cashPartial then return nil, "not enough reagents listed" end
+    if not one.costKnown then return nil, "missing reagent prices" end
     if not one.bestRoute then
         if not one.canDisenchant and one.deProfit then return nil, "requires Enchanting" end
         return nil, "missing sale or disenchant prices"
@@ -367,22 +378,28 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         local per = tonumber(entry.quantity) or 0
         if entry.itemID and per > 0 then
             local book = ns.Market.BookFor and ns.Market:BookFor(entry)
-            if not book or type(book.levels) ~= "table" or #book.levels == 0 then
-                return nil, "missing reagent prices"
-            end
             local held = entry.effective or entry.have or 0
             if ownFree and entry.owned then held = entry.owned end
-            local depth = ns.Market:Depth(book.levels)
-            local cap = math.floor((depth + held) / per)
-            local listed = math.floor(depth / per)
-            materialCap = math.min(materialCap or cap, cap)
-            marketCap = math.min(marketCap or listed, listed)
-            scanCapped = scanCapped or (book.truncated and true or false)
-            materials[#materials + 1] = {
-                book = book, per = per, held = held,
-                fullCursor = {}, cashCursor = {},
-            }
-            keyParts[#keyParts + 1] = ("%d:%d:%d"):format(entry.itemID, per, held)
+            local depth = book and ns.Market:Depth(book.levels) or 0
+            if depth < math.huge then
+                local cap = math.floor((depth + held) / per)
+                local listed = math.floor(depth / per)
+                materialCap = math.min(materialCap or cap, cap)
+                marketCap = math.min(marketCap or listed, listed)
+            end
+            -- Unpriced owned stock supports only the crafts it covers.
+            if depth > 0 then
+                scanCapped = scanCapped or (book.truncated and true or false)
+                materials[#materials + 1] = {
+                    book = book, per = per, held = held,
+                    fullCursor = {}, cashCursor = {},
+                }
+            elseif not ownFree or held < per then
+                return nil, "missing reagent prices"
+            end
+            keyParts[#keyParts + 1] = table.concat(entry.itemIDs or {entry.itemID}, ",")
+            keyParts[#keyParts + 1] = table.concat({per, held, depth,
+                book and book.levels[1] and book.levels[1][1] or 0}, ":")
         end
     end
     local limit = math.min(panelCap, materialCap or panelCap)
@@ -390,7 +407,7 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
 
     local key = table.concat(keyParts, "|")
     if bestCache and bestCache.key == key then
-        for _, result in ipairs({ bestCache.best, bestCache.spend }) do
+        for _, result in pairs({ bestCache.best, bestCache.spend }) do
             if result then result.oldestAge, result.stale = one.oldestAge, one.stale end
         end
         return bestCache.best, bestCache.reason, true, bestCache.spend,
@@ -412,7 +429,8 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         local profit = perCraftNet * crafts - cost
         return {
             crafts = crafts, route = route, profit = profit,
-            fullCost = full, cashCost = cash, materialPartial = partial,
+            fullCost = one.fullCostComplete and full or nil, cashCost = cash, materialPartial = partial,
+            vendorEstimate = one.vendorEstimate,
             outputCount = unitBill.outputCount * crafts,
             margin = cost > 0 and profit / cost or nil,
             sellNet = one.sellNet and one.sellNet * crafts,
@@ -485,9 +503,15 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         local profit = perCraftNet * crafts - cost
         -- Keep the smaller batch on ties, and prefer keeping the materials
         -- when none of the affordable batches has a positive return.
-        if profit > 0 and (not unrestricted or profit > unrestricted.profit + 0.000001) then
-            unrestricted = Result(crafts, full, cash, partial, budget)
-            if cash <= budget then best = unrestricted end
+        -- A stack buyout can exceed the per-craft budget at one count and
+        -- fit again at a later count. Track both optima independently.
+        if profit > 0.000001 then
+            if not unrestricted or profit > unrestricted.profit + 0.000001 then
+                unrestricted = Result(crafts, full, cash, partial, budget)
+            end
+            if cash <= budget and (not best or profit > best.profit + 0.000001) then
+                best = spend
+            end
         end
     end
 
@@ -506,8 +530,8 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
     if best then
         best.affordableCap = affordableCap
         best.cappedBy = CappedBy(best)
-        best.limitedByBudget = affordableCap ~= nil and best.crafts >= affordableCap
-        if best ~= unrestricted then best.unrestricted = unrestricted end
+        best.limitedByBudget = best.crafts ~= unrestricted.crafts
+        if best.limitedByBudget then best.unrestricted = unrestricted end
     elseif affordableCap then
         reason = "no profitable affordable batch"
     else
@@ -517,7 +541,7 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
     if spend then
         spend.affordableCap = affordableCap
         spend.cappedBy = CappedBy(spend)
-        spend.limitedByBudget = true
+        if spend ~= best then spend.limitedByBudget = spend.crafts < limit end
     end
 
     local spendReason
@@ -569,6 +593,11 @@ function Profit:BestLabel(analysis)
     local approximate = analysis.bestUncertain and "~" or ""
     local sign = analysis.bestProfit >= 0 and "+" or "-"
     local text = ("%s%s%s%s"):format(approximate, prefix, sign, money)
+    -- The margin on the material cost, so the line answers "worth how much?"
+    local margin = analysis.bestMargin
+    if margin then
+        text = text .. (" (%d%%)"):format(math.floor(margin * 100 + 0.5))
+    end
     local color = analysis.bestProfit >= 0 and COLOR_GREEN or COLOR_RED
     return ("|cff%s%s|r"):format(ColorHex(color), text), color
 end
@@ -578,13 +607,13 @@ function Profit:TooltipLines(analysis)
     if not analysis then return lines end
 
     lines[#lines + 1] = ("Materials for %d: %s"):format(analysis.crafts or 0,
-        ns.Market:Money(analysis.fullCost))
+        analysis.fullCostComplete and ns.Market:Money(analysis.fullCost) or "?")
     lines[#lines + 1] = ("Cash to buy the shortfall: %s"):format(
-        ns.Market:Money(analysis.cashCost))
+        analysis.cashCostComplete and ns.Market:Money(analysis.cashCost) or "?")
 
     if analysis.sellNet then
-        lines[#lines + 1] = ("Sell: %s after %d%% cut"):format(
-            ns.Market:Money(analysis.sellNet), math.floor(analysis.cut * 100 + 0.5))
+        lines[#lines + 1] = ("Sell: %s after %g%% cut"):format(
+            ns.Market:Money(analysis.sellNet), analysis.cut * 100)
         if analysis.sellProfit then
             lines[#lines + 1] = ("Sell profit: %s%s"):format(
                 analysis.sellProfit >= 0 and "+" or "-",
@@ -595,8 +624,8 @@ function Profit:TooltipLines(analysis)
     end
 
     if analysis.deNet then
-        lines[#lines + 1] = ("Disenchant: %s after %d%% cut"):format(
-            ns.Market:Money(analysis.deNet), math.floor(analysis.cut * 100 + 0.5))
+        lines[#lines + 1] = ("Disenchant: %s after %g%% cut"):format(
+            ns.Market:Money(analysis.deNet), analysis.cut * 100)
         if analysis.deProfit then
             lines[#lines + 1] = ("Disenchant profit: %s%s"):format(
                 analysis.deProfit >= 0 and "+" or "-",
@@ -625,7 +654,6 @@ function Profit:TooltipLines(analysis)
     for _, note in ipairs(analysis.notes or {}) do
         lines[#lines + 1] = note
     end
-    lines[#lines + 1] = ("Auction house cut assumed %d%%; deposit not counted."):format(
-        math.floor(analysis.cut * 100 + 0.5))
+    lines[#lines + 1] = ("Estimated auction cut %g%%, excluding deposits."):format(analysis.cut * 100)
     return lines
 end

@@ -368,6 +368,78 @@ function tests.owned_view_makes_current_cash_profit()
     eq(cash.cashCost, 0)
 end
 
+function tests.owned_unknown_prices_and_incomplete_bills()
+    book(output, { { 100, 1 } })
+    per, held = 2, 7
+    local one = ns.Bill:Build(1, 1)
+    local result = assert(ns.Profit:BestCrafts(one, nil, nil, true))
+    eq(result.crafts, 3)
+    eq(result.fullCost, nil)
+    eq(result.profit, 300)
+    eq(best(), nil)
+    book(ingredient, { { 1, 1 } })
+    local current = ns.Profit:Analyze(ns.Bill:Build(1, 5), true)
+    eq(current.cashCostComplete, false)
+    eq(current.bestProfit, nil)
+    one.entries[2] = { currencyID = 1, quantity = 5, missing = 5 }
+    eq(ns.Profit:Analyze(one, true).available, false)
+    one.entries[2], one.reagentsPending = nil, true
+    eq(ns.Profit:Analyze(one).available, false)
+    eq(ns.Profit:Analyze(one, true).available, false)
+end
+
+function tests.lower_profit_can_be_the_best_affordable_choice()
+    book(ingredient, { { 10, 3, 30 } }, true)
+    book(104, { { 1, 1 }, { 15, 2 } })
+    book(output, { { 21, 1 } })
+    local build = ns.Bill.Build
+    function ns.Bill:Build(id, n)
+        local bill = build(self, id, n)
+        bill.entries[2] = { itemID = 104, quantity = n, missing = n }
+        return bill
+    end
+    local result, _, _, spend = ns.Profit:BestCrafts(ns.Bill:Build(1, 1), 3, 23)
+    ns.Bill.Build = build
+    -- Profit falls from 10 to 6 to 2, but checkout averages 31, 23 and 20.33.
+    eq(assert(result).crafts, 2)
+    eq(result.profit, 6)
+    eq(result.unrestricted.crafts, 1)
+    eq(spend.crafts, 3)
+end
+
+function tests.mixed_slot_keeps_stack_checkout()
+    alt, per = 104, 3
+    book(ingredient, { { 4, 1 } })
+    book(alt, { { 5, 5, 25 } }, true)
+    book(output, { { 24, 1 } })
+    local current = ns.Profit:Analyze(ns.Bill:Build(1, 1))
+    eq(current.fullCost, 14)
+    eq(current.cashCost, 29)
+    eq(assert(best()).crafts, 2)
+end
+
+function tests.forever_fixed_yields_and_wands()
+    local live, info, log = {}, {quality=3, classID=4, itemLevel=56}
+    assert(loadfile("Disenchant.lua"))("CraftPlan", live)
+    live.Disenchant.ItemInfo = function() return info end
+    live.Salvage = { AverageYield = function() return log, 12 end }
+    local function estimate() return live.Disenchant:Estimate(777) end
+    eq(estimate().perItem[14344], 1)
+    eq(estimate().perItem[20725], nil)
+    log = { [20725] = 1 }
+    eq(estimate().perItem[14344], 1)
+    info.quality, info.itemLevel = 4, 88
+    log = { [20725] = 1.5 }
+    eq(estimate().perItem[20725], 1)
+    info.classID, info.subclassID = 2, 19
+    eq(estimate(), nil)
+end
+
+function tests.whole_copper_roundoff()
+    assert(ns.Market:Money(0.29 * 100) == "29c")
+    assert(ns.Market:Money(28.99) == "28c")
+end
+
 local count, failures = 0, 0
 for name, test in pairs(tests) do
     reset()

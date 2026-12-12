@@ -170,7 +170,7 @@ local function Hex(color)
 end
 
 local function CutPercent(projection)
-    return math.floor(((projection and projection.cut) or 0) * 100 + 0.5)
+    return ((projection and projection.cut) or 0) * 100
 end
 
 local function Signed(value, color)
@@ -546,7 +546,7 @@ function SessionUI:PaintVisit()
     if projection then
         visitValues[2]:SetText((projection.uncertain and "~" or "") .. Money(projection.receive))
         SetColor(visitValues[2], COLOR_CYAN)
-        visitNotes[2]:SetText(("%s, %d%% cut"):format(
+        visitNotes[2]:SetText(("%s, %g%% cut"):format(
             projection.route == "disenchant" and "disenchant" or "sell",
             CutPercent(projection)))
         SetColor(visitNotes[2], projection.uncertain and COLOR_AMBER or COLOR_DIM)
@@ -555,6 +555,8 @@ function SessionUI:PaintVisit()
         SetColor(visitValues[2], COLOR_DIM)
         if not visit.bill then
             visitNotes[2]:SetText("no plan")
+        elseif visit.matches == false then
+            visitNotes[2]:SetText("recipe changed")
         elseif visit.batch == 0 then
             visitNotes[2]:SetText("not enough for a craft")
         else
@@ -688,15 +690,17 @@ local function HistoryTooltip(entry)
         lines[#lines + 1] = Tip(("Returns  %s%s"):format(
             entry.uncertain and "~" or "", Money(entry.receive)))
         if entry.gross then
-            lines[#lines + 1] = Tip(("         %s before the %d%% cut"):format(
-                Money(entry.gross), math.floor((entry.cut or 0) * 100 + 0.5)))
+            lines[#lines + 1] = Tip(("         %s before the %g%% cut"):format(
+                Money(entry.gross), (entry.cut or 0) * 100))
         end
-        lines[#lines + 1] = Tip(("Cash     %s%s"):format(
-            entry.receive - entry.spend >= 0 and "+" or "-",
-            Money(math.abs(entry.receive - entry.spend))),
-            entry.receive - entry.spend >= 0 and COLOR_GREEN or COLOR_RED)
+        if (entry.unpriced or 0) == 0 then
+            lines[#lines + 1] = Tip(("Cash     %s%s"):format(
+                entry.receive - entry.spend >= 0 and "+" or "-",
+                Money(math.abs(entry.receive - entry.spend))),
+                entry.receive - entry.spend >= 0 and COLOR_GREEN or COLOR_RED)
+        end
     else
-        lines[#lines + 1] = Tip("Returns  unknown - the plan had no sale price", COLOR_AMBER)
+        lines[#lines + 1] = Tip("Returns  unknown", COLOR_AMBER)
     end
     if entry.materials then
         lines[#lines + 1] = Tip(("Materials %s at that visit's prices"):format(
@@ -787,10 +791,14 @@ function SessionUI:PaintHistory()
             if entry.receive then
                 row.text[5]:SetText((entry.uncertain and "~" or "") .. Money(entry.receive))
                 SetColor(row.text[5], COLOR_CYAN)
-                local cash = entry.receive - entry.spend
-                local text, color = Signed(cash)
-                row.text[6]:SetText(text)
-                SetColor(row.text[6], color)
+                if (entry.unpriced or 0) > 0 then
+                    row.text[6]:SetText("?")
+                    SetColor(row.text[6], COLOR_AMBER)
+                else
+                    local text, color = Signed(entry.receive - entry.spend)
+                    row.text[6]:SetText(text)
+                    SetColor(row.text[6], color)
+                end
             else
                 row.text[5]:SetText("-")
                 SetColor(row.text[5], COLOR_DIM)

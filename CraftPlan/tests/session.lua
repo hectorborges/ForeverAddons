@@ -103,6 +103,10 @@ function tests.an_unpriceable_purchase_is_counted_and_flagged()
     eq(current.spent, 0)
     eq(current.unpriced, 1)
     eq(current.count, 1)
+    eq(current.profit, nil)
+    S:Close("closed", true)
+    eq(S:HistoryTotals().priced, 0)
+    eq(S:HistoryTotals().profit, 0)
 end
 
 function tests.the_visit_starts_with_the_first_purchase()
@@ -196,6 +200,7 @@ end
 function tests.a_changed_recipe_is_never_paired_with_another_return()
     S:Record(101, 10, 500)
     billRecipe = 2 -- the player moved to another recipe before closing
+    eq(S:Current().receive, nil)
     local record = assert(S:Close("closed", true))
     eq(record.spend, 500)
     eq(record.crafts, nil)
@@ -295,6 +300,26 @@ function tests.a_partial_batch_is_scaled_not_repriced()
     eq(projection.receive, 200)
     eq(projection.outputCount, 9)
     eq(S:Projection(planBill(), 0), nil)
+end
+
+function tests.unrelated_purchases_cannot_buy_the_plan()
+    billEntries = planBill().entries
+    S:Record(999, 50, 100)
+    eq(S:Current().receive, nil)
+    eq(S:Current().profit, nil)
+    eq(S:Close("closed", true).crafts, 0)
+end
+
+function tests.partial_batch_replacement_cost_uses_the_first_units()
+    ns.Profit.EntryValue = function(_, entry, n)
+        return {total=math.min(n, 10) + 5 * math.max(0, n - 10)}
+    end
+    local bill = planBill()
+    bill.entries = {{itemID=101, quantity=45}}
+    analysis.fullCost = 185
+    local projection = assert(S:Projection(bill, 9))
+    ns.Profit.EntryValue = nil
+    eq(projection.materials, 9)
 end
 
 function tests.the_view_reports_the_batch_it_bought()

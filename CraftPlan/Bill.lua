@@ -137,14 +137,23 @@ function Bill:Build(recipeID, crafts, countOwned)
     -- of truth, and the mailbox is not even asked for a count.
     local checkMail = countOwned or (ns.CheckMail == nil) or ns:CheckMail()
 
-    local entries, byItem, byCurrency = {}, {}, {}
+    local entries, bySlot, byCurrency = {}, {}, {}
     for _, slot in ipairs(record.slots) do
         local key = slot.itemIDs[1]
         if key then
-            local entry = byItem[key]
+            -- Two identical sets draw from the same stock even when the
+            -- client lists their alternatives in a different order.
+            local identity = key
+            if #slot.itemIDs > 1 then
+                local sorted = {}
+                for i, id in ipairs(slot.itemIDs) do sorted[i] = id end
+                table.sort(sorted)
+                identity = table.concat(sorted, ",")
+            end
+            local entry = bySlot[identity]
             if not entry then
                 entry = { itemID = key, itemIDs = slot.itemIDs, quantity = 0, have = 0 }
-                byItem[key] = entry
+                bySlot[identity] = entry
                 entries[#entries + 1] = entry
             end
             entry.quantity = entry.quantity + slot.quantity * crafts

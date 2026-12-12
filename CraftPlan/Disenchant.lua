@@ -167,10 +167,7 @@ local DATA = {
         B(41, 45, { { 11177, 1, 100 } }),
         B(46, 50, { { 11178, 1, 100 } }),
         B(51, 55, { { 14343, 1, 100 } }),
-        B(56, 65, {
-            { 14344, 1, 99.5 },
-            { 20725, 1, 0.5 },
-        }, "The 0.5% Nexus Crystal chance is the value both client-aware addons and the wiki use."),
+        B(56, 65, { { 14344, 1, 100 } }, "Forever estimate: one Large Brilliant Shard."),
     },
     [QUALITY_EPIC] = {
         B(1, 45, {
@@ -183,16 +180,13 @@ local DATA = {
             { 14343, 2, 33.33 }, { 14343, 3, 33.33 }, { 14343, 4, 33.33 },
         }),
         B(56, 60, { { 20725, 1, 100 } }),
-        B(61, 88, {
-            { 20725, 1, 50 }, { 20725, 2, 50 },
-        }, "The 1-2 Nexus Crystal split is measured; some 76-80 weapons may differ."),
+        B(61, 88, { { 20725, 1, 100 } }, "Forever estimate: one Nexus Crystal."),
     },
 }
 
 -- Items whose disenchant result is not the generic quality/level table.  Green
--- Lens is the important one for this client: it is a level-49 green armour
--- item, but it always breaks into one Large Radiant Shard, while the generic
--- 46-50 armour bracket is dust/essence with only a 5% shard chance.
+-- Lens always breaks into one Large Radiant Shard even if the client's
+-- cached quality would otherwise select the uncommon armour table.
 local ITEM_OVERRIDES = {
     [10504] = {
         min = 49,
@@ -306,6 +300,7 @@ function Disenchant:ItemInfo(itemID)
         itemLevel = tonumber(itemLevel) or itemLevel,
         classID = tonumber(classID) or classID,
         subclassID = tonumber(subclassID) or subclassID,
+        subclassName = info and info[7],
     }
     cache[itemID] = record
     return record
@@ -399,12 +394,60 @@ local function AggregateTable(bracket)
     return perItem, rows, total
 end
 
+-- The Arcane Salvager's buff tops up dust and essence only: shards and
+-- crystals are explicitly unaffected, and so are blue and purple items.
+local SALVAGER_MATERIALS = {
+    [10940] = true, [11083] = true, [11137] = true, [11176] = true, [16204] = true,
+    [10938] = true, [10939] = true, [10998] = true, [11082] = true, [11134] = true,
+    [11135] = true, [11174] = true, [11175] = true, [16202] = true, [16203] = true,
+}
+Disenchant.SalvagerMaterials = SALVAGER_MATERIALS
+
+--- Apply the salvager buff to a green item's table estimate, in place.
+--
+-- The buff rolls one more unit of whatever material dropped, at the configured
+-- chance, so the expected addition for a material is its *type* chance times
+-- that chance - not a flat bonus per row, which would overcount a type the
+-- table splits into several quantities.
+local function ApplySalvager(perItem, rows, info)
+    if not info or tonumber(info.quality) ~= 2 then return false end
+    if ns.Salvager and not ns:Salvager() then return false end
+    local bonus = ns.SalvagerBonus and tonumber(ns:SalvagerBonus()) or 0.5
+    if not bonus or bonus <= 0 then return false end
+
+    local boosted = false
+    for _, row in ipairs(rows or {}) do
+        if SALVAGER_MATERIALS[row.itemID] then
+            local extra = ((tonumber(row.chance) or 0) / 100) * bonus
+            if extra > 0 then
+                row.perItem = (row.perItem or 0) + extra
+                perItem[row.itemID] = (perItem[row.itemID] or 0) + extra
+                row.salvager = true
+                boosted = true
+            end
+        end
+    end
+    if boosted then
+        table.sort(rows, function(a, b)
+            if a.perItem == b.perItem then return a.itemID < b.itemID end
+            return a.perItem > b.perItem
+        end)
+    end
+    return boosted
+end
+
 --- What one disenchant of this item is expected to produce.
 -- @return estimate table, or nil plus a reason.
+function Disenchant:IsWand(info)
+    return info and info.classID == CLASS_WEAPON and (info.subclassID == 19
+        or (type(info.subclassName) == "string" and info.subclassName:lower():find("wand", 1, true) ~= nil))
+end
+
 function Disenchant:Estimate(itemID)
     local override = self:Override(itemID)
     local info = self:ItemInfo(itemID)
     if not info and not override then return nil, "item data not loaded" end
+    if not override and self:IsWand(info) then return nil, "wands cannot be disenchanted" end
 
     local bracket = override or self:Find(info.quality, info.classID, info.itemLevel)
     local tablePer, tableRows, rawTotal = AggregateTable(bracket)
@@ -414,6 +457,13 @@ function Disenchant:Estimate(itemID)
         measured, samples, provisional = ns.Salvage:AverageYield(itemID)
     end
     if measured and next(measured) == nil then measured = nil end
+    -- A stray loot line or missed cast cannot change a fixed outcome.
+    if measured and bracket and #bracket.rows == 1 then
+        local fixed = bracket.rows[1]
+        if next(measured) ~= fixed[1] or measured[fixed[1]] ~= fixed[2] or next(measured, fixed[1]) then
+            measured, samples, provisional = nil, nil, nil
+        end
+    end
 
     local perItem, rows, source
     if override then
@@ -469,9 +519,18 @@ function Disenchant:Estimate(itemID)
         return nil, "no disenchant table for this item level/quality"
     end
 
+    -- Only the published table gets the buff.  A measured average is what
+    -- actually dropped, buff included or not, so it is left exactly as seen.
+    local boosted = false
+    if source == "table" and perItem then
+        boosted = ApplySalvager(perItem, rows, info)
+    end
+
     return {
         info = info,
         bracket = bracket,
+        salvageBoosted = boosted,
+        salvagerBonus = boosted and (ns.SalvagerBonus and tonumber(ns:SalvagerBonus()) or 0.5) or nil,
         source = source,
         samples = samples or 0,
         provisional = provisional and true or false,

@@ -194,7 +194,7 @@ local function replaceReturned(receipt, candidates, cut)
     local matches, quantity = {}, 0
     for _, entry in ipairs(candidates or {}) do
         local row = entry.row
-        if not row.sold and entry.left > 0 and row.lastActive <= observed
+        if not row.sold and entry.left > 0 and (row.lastActive or 0) <= observed
             and (row.commodity or row.quantity == left) then
             matches[#matches + 1] = entry
             quantity = quantity + entry.left
@@ -222,14 +222,17 @@ function Proceeds:ListedQuantity(itemID)
     itemID = tonumber(itemID)
     if not itemID then return 0 end
     local snapshot = ns:CharState().ownedProceeds
-    local now, total = time(), 0
+    local now = time()
     for _, row in pairs((snapshot and snapshot.rows) or {}) do
         if row.itemID == itemID and not row.sold and not removed[row.auctionID]
             and not (row.expires and now >= row.expires) then
-            total = total + (tonumber(row.quantity) or 0)
+            -- The inbox may be newer than the Auctions tab. Use the same
+            -- reconciled units as projected gold, including partial fills.
+            local cut = ns.Profit and ns.Profit:GetCut() or 0.05
+            return self:Estimate({ [itemID] = true }, cut).activeQuantity
         end
     end
-    return total
+    return 0
 end
 
 function Proceeds:Estimate(itemIDs, cut)
@@ -250,14 +253,14 @@ function Proceeds:Estimate(itemIDs, cut)
         if name and name ~= "item:" .. id then names[name] = id else missingNames[id] = true end
     end
     for _, row in pairs(snapshot.rows or {}) do
-        if itemIDs[row.itemID] then
+        if itemIDs[row.itemID] and (row.sold or not removed[row.auctionID]) then
             -- After the delivery interval, a complete inbox supersedes an older
             -- sold-row estimate. Outstanding receipts are always valued below.
-            if row.sold and lastCompleteAt and lastCompleteAt >= row.soldAt + HOUR then
+            if row.sold and row.soldAt and lastCompleteAt and lastCompleteAt >= row.soldAt + HOUR then
                 row.coveredAt = row.coveredAt or lastCompleteAt
             end
-            local settled = row.sold and (row.coveredAt or now >= row.soldAt + 30 * DAY)
-            if not row.sold and now >= row.expires then result.auctionPartial = true
+            local settled = row.sold and (row.coveredAt or (row.soldAt and now >= row.soldAt + 30 * DAY))
+            if not row.sold and row.expires and now >= row.expires then result.auctionPartial = true
             else
                 local entries = byItem[row.itemID] or {}
                 entries[#entries + 1] = { row = row, left = row.quantity, settled = settled }
@@ -321,7 +324,10 @@ function Proceeds:Estimate(itemIDs, cut)
                 if row.gross then
                     local gross = row.gross * left / row.quantity
                     local refund = (row.deposit or 0) * left / row.quantity
-                    result[kind] = result[kind] + math.floor(gross + refund) - math.floor(gross * cut)
+                    -- A percentage such as 29% of 100c can land just below
+                    -- an exact copper in binary floating point.
+                    result[kind] = result[kind] + math.floor(gross + refund + 1e-7)
+                        - math.floor(gross * cut + 1e-7)
                 else result.auctionPartial = true end
             end
         end
