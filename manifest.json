@@ -192,6 +192,38 @@
       "version": "1.0.1"
     },
     {
+      "author": "Antigravity",
+      "fileCount": 3,
+      "files": [
+        {
+          "path": "EZBuy.lua",
+          "sha256": "c8108fa2fcd092a3b13a8d34a3303dbed94acf5ba8e58e6a2a73deac26dcae3b",
+          "size": 15636
+        },
+        {
+          "path": "EZBuy.toc",
+          "sha256": "416c9a95460dc5d9634b195630a1525489a7fc3463c5b20e1b8a9aed9a41571e",
+          "size": 272
+        },
+        {
+          "path": "README.md",
+          "sha256": "b5033658fa55fcaac0a32f7b1ebcacbebb9969c10ecfb74f7b2da42d814e30bf",
+          "size": 2857
+        }
+      ],
+      "folder": "EZBuy",
+      "gameType": "forever",
+      "hash": "106738739c9521832a9c9441b8c4e1ca28a6529d06abb611b78eaa34e3ad6306",
+      "icon": "",
+      "id": "EZBuy",
+      "interface": 16001,
+      "notes": "Drag a vendor's item into the slot, type how many you want, then scroll to buy them.",
+      "savedVariables": "EZBuyDB",
+      "size": 18765,
+      "title": "EZBuy",
+      "version": "1.1.0"
+    },
+    {
       "author": "Assistant",
       "fileCount": 4,
       "files": [
@@ -373,10 +405,87 @@
       "size": 637716,
       "title": "Salvage Deals",
       "version": "1.4.0"
+    },
+    {
+      "author": "hecto",
+      "fileCount": 12,
+      "files": [
+        {
+          "path": "Buy.lua",
+          "sha256": "479630477b73a15fcdb84ae8284b2e35ba21118cafb32e0488ad1100cee5a43f",
+          "size": 26472
+        },
+        {
+          "path": "Core.lua",
+          "sha256": "eb6cca2c62289832338f8a7d5de892785c098b9f9fb7236ff12232c696bdad03",
+          "size": 9240
+        },
+        {
+          "path": "Data.lua",
+          "sha256": "4abedba3307be6b842c81c0bb2b06e12c3a7d600446bc256084f1380fa9ce85f",
+          "size": 23560
+        },
+        {
+          "path": "Ledger.lua",
+          "sha256": "049c1d6c2e0054079360b630d057655ea82289aba3851abc71153ab5d89dbb90",
+          "size": 5324
+        },
+        {
+          "path": "Main.lua",
+          "sha256": "ec2abfab92ba5b85a5f06f4589798dcdb1b6bda117c6e0bda898721e24df7c03",
+          "size": 10664
+        },
+        {
+          "path": "Minimap.lua",
+          "sha256": "45f0814bb6abf6a4234a8a0c8cceb1ce8e1461b4df1ce995eacabde6d9c9a208",
+          "size": 3122
+        },
+        {
+          "path": "Options.lua",
+          "sha256": "5bfac2cda8ccb2de90c5f38e85ee3be9433466afbbd36ca84b1d91cacee71298",
+          "size": 15448
+        },
+        {
+          "path": "Price.lua",
+          "sha256": "78381b2156668a3b456f3af6be30beeabb83cb5ce0d81a28ae819b8e5549131f",
+          "size": 3912
+        },
+        {
+          "path": "README.md",
+          "sha256": "ed3b3e3c31956518dbb051dca84b0e8ca4fc0b44b0cb2fb7cce8be8e219889b4",
+          "size": 11550
+        },
+        {
+          "path": "Reputation.lua",
+          "sha256": "fcd0e924365c9fb9c028ad4f4b783a746e45f8bb8b6752dbeedb4d481c1de7d7",
+          "size": 8759
+        },
+        {
+          "path": "UI.lua",
+          "sha256": "5d2497ac608e5f714ecb6caf982c32143a21a80644cf050bb5acee92a7ccdb2d",
+          "size": 62978
+        },
+        {
+          "path": "WritCrate.toc",
+          "sha256": "5531dc8fa4b4bb83fa7acfa18c1bfd141753c45ed7f727a8483503d1e650771f",
+          "size": 744
+        }
+      ],
+      "folder": "WritCrate",
+      "gameType": "",
+      "hash": "344b9b7f3dad4d6c777666f066e84869adcb0bb5e565cc9ac9a9580076bf782a",
+      "icon": "Interface\\Icons\\INV_Misc_Coin_01",
+      "id": "WritCrate",
+      "interface": 16001,
+      "notes": "Cheapest Craftsman's Writs and Waylaid Crates for reputation and Merchant's Favor, with live standing, \"how many do I still need\", and one-click buying.",
+      "savedVariables": "WritCrateDB",
+      "size": 181773,
+      "title": "WritCrate",
+      "version": "1.3.2"
     }
   ],
   "branch": "main",
-  "generated": "2026-12-12T00:41:41Z",
+  "generated": "2026-12-12T00:46:56Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",

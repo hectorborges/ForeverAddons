@@ -1,0 +1,25 @@
+## Interface: 16001
+## Title: WritCrate
+## Notes: Cheapest Craftsman's Writs and Waylaid Crates for reputation and Merchant's Favor, with live standing, "how many do I still need", and one-click buying.
+## Author: hecto
+## Version: 1.3.2
+## Category-enUS: Auction
+## X-Category: Auction/Economy
+## X-Game-Version: WoW Forever 1.60
+## SavedVariables: WritCrateDB
+## OptionalDeps: Auctionator
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## AddonCompartmentFunc: WritCrate_CompartmentOnClick
+## AddonCompartmentFuncOnEnter: WritCrate_CompartmentOnEnter
+## AddonCompartmentFuncOnLeave: WritCrate_CompartmentOnLeave
+
+Data.lua
+Core.lua
+Price.lua
+Reputation.lua
+Options.lua
+Ledger.lua
+Buy.lua
+UI.lua
+Minimap.lua
+Main.lua

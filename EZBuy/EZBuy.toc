@@ -1,0 +1,10 @@
+## Interface: 16001
+## AllowLoadGameType: forever
+## Title: EZBuy
+## Notes: Drag a vendor's item into the slot, type how many you want, then scroll to buy them.
+## Author: Antigravity
+## Version: 1.1.0
+## X-Category: Bags & Inventory
+## SavedVariables: EZBuyDB
+
+EZBuy.lua
