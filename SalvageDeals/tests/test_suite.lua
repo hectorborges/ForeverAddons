@@ -219,6 +219,58 @@ ok(lens and ns.Model.byRecipe[lens.recipeID] and ns.Model.byRecipe[lens.recipeID
     "and is restored once the client knows it")
 
 --------------------------------------------------------------------------------
+-- 1e. Season of Discovery is not released on this realm
+--------------------------------------------------------------------------------
+
+ok(ns:IsSoDRealm() == false, "the test client is not a Season of Discovery realm")
+
+local sodRecord, sodRow
+for _, record in ipairs(records) do
+    if record.sodOnly and record.available ~= false then
+        local row = ns.Model.byRecipe and ns.Model.byRecipe[record.recipeID]
+        if row and row.viewEligible then
+            sodRecord, sodRow = record, row
+            break
+        end
+    end
+end
+ok(sodRecord ~= nil, "the catalogue carries Season of Discovery recipes")
+if sodRecord then
+    ok(sodRow.inGame == false, "a SoD craft is not ranked on a Forever realm", sodRecord.itemID)
+    ok(not ns.Model.PassesFilter(sodRow, ns:Settings()), "and the released filter hides it")
+end
+
+local function InPlan(itemID)
+    for _, id in ipairs(ns.Catalog:ReagentIDs()) do
+        if id == itemID then return true end
+    end
+    return false
+end
+
+-- 213369 is only a reagent of Season of Discovery recipes.
+ok(not InPlan(213369), "the scan plan skips SoD-only reagents")
+
+-- On an actual Season of Discovery realm the same recipe is released again.
+C_Seasons = {
+    HasActiveSeason = function() return true end,
+    GetActiveSeason = function() return 2 end,
+}
+ns:ResetSeasonCache()
+ns.Catalog:Build()
+ns.Model:Rebuild()
+ok(ns:IsSoDRealm() == true, "the season check follows the client")
+local sodRowAgain = sodRecord and ns.Model.byRecipe[sodRecord.recipeID]
+ok(sodRowAgain and sodRowAgain.inGame == true, "the SoD recipe is ranked on a SoD realm")
+ok(InPlan(213369), "and its reagents are priced there")
+
+C_Seasons = nil
+ns:ResetSeasonCache()
+ns.Catalog:Build()
+ns.Model:Rebuild()
+ok(ns:IsSoDRealm() == false, "the realm check goes back when the season is gone")
+ok(not InPlan(213369), "and the SoD reagents leave the plan again")
+
+--------------------------------------------------------------------------------
 -- 2. Disenchant estimates
 --------------------------------------------------------------------------------
 
@@ -321,6 +373,70 @@ if green then
         end
         ok(hasDust, "green 16-20 armour includes Strange Dust")
     end
+end
+
+--------------------------------------------------------------------------------
+-- 2b. The Arcane Salvager bonus
+--------------------------------------------------------------------------------
+
+-- On a green item the salvager's buff gives the material that dropped a second
+-- roll: +1 dust or essence at the buff's chance.  The expected addition is the
+-- material *type* chance times that chance, not a flat +0.5 per row.
+local function RowFor(estimate, itemID)
+    for _, row in ipairs(estimate and estimate.rows or {}) do
+        if row.itemID == itemID then return row end
+    end
+    return nil
+end
+
+if green then
+    ns:SetSetting("salvager", false)
+    local plain = ns.Disenchant:Estimate(green.id)
+    ns:SetSetting("salvager", true)
+    local boosted = ns.Disenchant:Estimate(green.id)
+
+    ok(plain and boosted, "a green item estimates both ways")
+    ok(plain and plain.salvager == false, "without the buff it is not marked")
+    ok(boosted and boosted.salvager == true, "with it on, the estimate says so")
+
+    local plainDust, boostDust = RowFor(plain, 10940), RowFor(boosted, 10940)
+    ok(plainDust and boostDust, "strange dust is in both")
+    if plainDust and boostDust then
+        ok(near(boostDust.perCast - plainDust.perCast, (plainDust.chance / 100) * 0.5),
+            "dust gains its drop chance times the buff", boostDust.perCast - plainDust.perCast)
+        ok(near(boostDust.perCast, plainDust.perCast + 0.375),
+            "75% dust chance is +0.375 per disenchant", boostDust.perCast)
+    end
+
+    local plainEssence, boostEssence = RowFor(plain, 10939), RowFor(boosted, 10939)
+    if plainEssence and boostEssence then
+        ok(near(boostEssence.perCast - plainEssence.perCast, (plainEssence.chance / 100) * 0.5),
+            "essence gains the same way", boostEssence.perCast - plainEssence.perCast)
+    end
+
+    local plainShard, boostShard = RowFor(plain, 10978), RowFor(boosted, 10978)
+    if plainShard and boostShard then
+        ok(near(boostShard.perCast, plainShard.perCast), "shards are unaffected",
+            boostShard.perCast - plainShard.perCast)
+    end
+
+    -- The bonus is a setting, because the 50% is a community estimate.
+    ns:SetSetting("salvagerBonus", 0.25)
+    local quarter = ns.Disenchant:Estimate(green.id)
+    local quarterDust = RowFor(quarter, 10940)
+    ok(quarterDust and plainDust and near(quarterDust.perCast - plainDust.perCast,
+        (plainDust.chance / 100) * 0.25), "a 25% bonus adds half as much",
+        quarterDust and plainDust and (quarterDust.perCast - plainDust.perCast))
+    ns:SetSetting("salvagerBonus", 0.5)
+
+    -- Blue and purple items are unaffected.
+    ns:SetSetting("salvager", false)
+    local plainRare = ns.Disenchant:Estimate(20479)
+    ns:SetSetting("salvager", true)
+    local boostRare = ns.Disenchant:Estimate(20479)
+    ok(plainRare and boostRare and near(plainRare.perCastTotal, boostRare.perCastTotal),
+        "a blue item is untouched", boostRare and boostRare.perCastTotal)
+    ok(boostRare and boostRare.salvager == false, "and is not marked as boosted")
 end
 
 --------------------------------------------------------------------------------
@@ -676,6 +792,30 @@ end
 ok(ns.Prices:IsScanning() == false, "the scan finished")
 
 --------------------------------------------------------------------------------
+-- 11b. Item auctions are unit-priced, never divided by the stack
+--------------------------------------------------------------------------------
+
+-- The shape the live client returns for a plain item auction: 20 Ornate
+-- Spyglasses on offer at 38s each.  Dividing the buyout by the quantity is
+-- what made a 38s item read as 1s 90c and every recipe using one look cheap.
+SetMockItemAuctions(5507, { { 3800, 20 }, { 6000, 19 } })
+ns:DB().prices[5507] = nil
+ok(ns.Prices:Enqueue({ 5507 }, "replace") == true, "scan accepts an item auction")
+handler(driver, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5507 })
+FlushMockTimers()
+
+local spyglass = ns.Prices:Get(5507)
+ok(spyglass ~= nil, "an item auction was stored", spyglass ~= nil)
+if spyglass then
+    ok(spyglass.low == 3800, "the buyout is the unit price, not the stack", spyglass.low)
+    ok(#spyglass.levels == 2, "both listings kept", #spyglass.levels)
+    ok(ns.Prices:Depth(5507, 1) == 3800, "one unit costs one listing", ns.Prices:Depth(5507, 1))
+    ok(ns.Prices:Depth(5507, 30) == 3800 * 20 + 6000 * 10, "a deep order walks both listings",
+        ns.Prices:Depth(5507, 30))
+end
+ok(ns.Prices:IsScanning() == false, "the item scan finished")
+
+--------------------------------------------------------------------------------
 -- 12. Settings reset
 --------------------------------------------------------------------------------
 
@@ -761,6 +901,21 @@ if #visible > 0 then
     end)
     ok(okStatus, "status line accepts a message", errStatus)
 
+    -- The Arcane Salvager tick box: on by default, and it drives the setting.
+    local check = ns.UI.frame.sidebar.salvagerCheck
+    ok(check ~= nil, "the salvager tick box exists")
+    if check then
+        ok(check:GetChecked() == true, "and is ticked by default")
+        ok(check.label:GetText():find("50", 1, true) ~= nil,
+            "its label carries the chance", check.label:GetText())
+        ns:SetSetting("salvager", false)
+        ns.UI:RefreshSidebar()
+        ok(check:GetChecked() == false, "unticking follows the setting")
+        ns:SetSetting("salvager", true)
+        ns.UI:RefreshSidebar()
+        ok(check:GetChecked() == true, "and ticking it back")
+    end
+
     -- The selection must survive a rebuild even though rows are rebuilt.
     local picked = visible[1]
     local pickedID = picked.itemID
@@ -807,6 +962,219 @@ local okToggle = pcall(function()
     ns.UI:Toggle()
 end)
 ok(okToggle, "show/hide toggles cleanly")
+
+
+--------------------------------------------------------------------------------
+-- 15. Buying a material: one click prices it, the next one buys it
+--------------------------------------------------------------------------------
+
+local purchaseDriver = ns.Purchase.driver
+local function purchaseEvent(event, ...)
+    local handler = purchaseDriver:GetScript("OnEvent")
+    if handler then handler(purchaseDriver, event, ...) end
+end
+
+-- Commodity: the client quotes the quantity, the second click confirms it.
+ns.Purchase:ForgetAll()
+_G.MockPurchases.quote, _G.MockPurchases.confirm = nil, nil
+ns.Purchase:Click(4304, 8)
+ok(_G.MockPurchases.quote ~= nil, "the first click prices the commodity")
+ok(_G.MockPurchases.quote and _G.MockPurchases.quote.quantity == 8,
+    "and asks for the amount the recipe needs", _G.MockPurchases.quote and _G.MockPurchases.quote.quantity)
+ok(ns.Purchase:State(4304) == "looking", "the row is red while it is priced",
+    ns.Purchase:State(4304))
+
+purchaseEvent("COMMODITY_PRICE_UPDATED", 296, 2368)
+ok(ns.Purchase:State(4304) == "ready", "the quote turns the row red and ready to buy",
+    ns.Purchase:State(4304))
+local _, held = ns.Purchase:State(4304)
+ok(held and held.quote and held.quote.total == 2368, "the quoted total is kept",
+    held and held.quote and held.quote.total)
+ok(ns.Purchase:Hint(4304) == "click to buy", "the row says what the next click does",
+    ns.Purchase:Hint(4304))
+
+ns.Purchase:Click(4304, 8)
+ok(_G.MockPurchases.confirm ~= nil, "the second click confirms the purchase")
+ok(_G.MockPurchases.confirm and _G.MockPurchases.confirm.quantity == 8,
+    "for the same quantity", _G.MockPurchases.confirm and _G.MockPurchases.confirm.quantity)
+ok(ns.Purchase:State(4304) == "bought", "a bought row turns green", ns.Purchase:State(4304))
+
+-- Single-item auction: the search holds the listing, the second click bids it.
+SetMockItemAuctions(5507, { { 3800, 1, 9001 }, { 6000, 1, 9002 } })
+SetMockAuctionInfo(9001, { quantity = 1, buyoutAmount = 3800 })
+SetMockAuctionInfo(9002, { quantity = 1, buyoutAmount = 6000 })
+ns.Purchase:ForgetAll()
+_G.MockPurchases.bid = nil
+ns.Purchase:Click(5507, 1)
+ok(ns.Purchase:State(5507) == "looking", "an item auction starts by looking it up",
+    ns.Purchase:State(5507))
+
+purchaseEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+ok(ns.Purchase:State(5507) == "ready", "the cheapest auction is held ready",
+    ns.Purchase:State(5507))
+local _, itemHeld = ns.Purchase:State(5507)
+ok(itemHeld and itemHeld.listing and itemHeld.listing.price == 3800,
+    "and it is the cheapest one", itemHeld and itemHeld.listing and itemHeld.listing.price)
+
+ns.Purchase:Click(5507, 1)
+ok(_G.MockPurchases.bid ~= nil, "the second click places the bid")
+ok(_G.MockPurchases.bid and _G.MockPurchases.bid.auctionID == 9001,
+    "on the listing it held", _G.MockPurchases.bid and _G.MockPurchases.bid.auctionID)
+ok(ns.Purchase:State(5507) == "bought", "and the row goes green", ns.Purchase:State(5507))
+
+-- A lot of several items cannot be bid on blind: no guess, and the row says so.
+SetMockItemAuctions(3864, { { 979, 20, 9100 } })
+SetMockAuctionInfo(9100, { quantity = 20, buyoutAmount = 19580 })
+ns.Purchase:ForgetAll()
+_G.MockPurchases.bid = nil
+ns.Purchase:Click(3864, 1)
+purchaseEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+FlushMockTimers()
+ok(ns.Purchase:State(3864) == "lot", "a multi-item lot is offered, not bought blind",
+    ns.Purchase:State(3864))
+ok(_G.MockPurchases.bid == nil, "and no bid is placed for it")
+ns.Purchase:ForgetAll()
+
+--------------------------------------------------------------------------------
+-- 16. The detail panel shows every material, and searches both halves
+--------------------------------------------------------------------------------
+
+local tall
+for _, row in ipairs(ns.Model.allRows or {}) do
+    if row.reagentLines and #row.reagentLines >= 6 and row.deEligible then tall = row break end
+end
+ok(tall ~= nil, "a recipe with six or more materials exists")
+
+if tall then
+    ns.UI:SelectRow(tall)
+    ns.UI:RefreshDetail()
+    local seen = 0
+    for index = 1, #tall.reagentLines do
+        if ns.UI.frame.detail.leftRows[index]:IsShown() then seen = seen + 1 end
+    end
+    ok(seen == #tall.reagentLines, "every material line is shown",
+        ("%d of %d"):format(seen, #tall.reagentLines))
+    ok(ns.UI.frame.detail.leftHeader:GetText():find("more", 1, true) == nil,
+        "the header no longer says (+N more)", ns.UI.frame.detail.leftHeader:GetText())
+    ok(ns.UI.detailHeight and ns.UI.detailHeight > 146, "the panel grew to fit them",
+        ns.UI.detailHeight)
+
+    -- A material row is a buy button.
+    local line = ns.UI.frame.detail.leftRows[1]
+    ok(line.clickItem == tall.reagentLines[1].itemID, "the row knows what it buys", line.clickItem)
+    ok(type(line:GetScript("OnClick")) == "function", "and takes a click")
+
+    -- The click really goes through Purchase: the first one starts pricing it.
+    ns.Purchase:ForgetAll()
+    local before = _G.MockPurchases.quote
+    local onClick = line:GetScript("OnClick")
+    if onClick then onClick(line) end
+    ok(_G.MockPurchases.quote ~= before, "clicking the row prices that material")
+    ns.Purchase:ForgetAll()
+
+    -- "Search materials" includes what the craft disenchants into.
+    local captured
+    _G.Auctionator = { API = { v1 = { MultiSearch = function(_, names)
+        captured = names
+        return true
+    end } } }
+    ns.UI:SearchMaterials(tall)
+    _G.Auctionator = nil
+    ok(captured ~= nil, "the search went to Auctionator")
+    local names = {}
+    for _, name in ipairs(captured or {}) do names[name] = true end
+
+    local deName
+    for _, result in ipairs((tall.de and tall.de.rows) or {}) do
+        deName = ns:ItemName(result.itemID)
+        break
+    end
+    ok(deName and names[deName], "the disenchant materials are in the search", deName)
+end
+
+ns.UI:SelectRow(nil)
+ns.UI:RefreshDetail()
+ok(ns.UI.detailHeight == 146, "the panel shrinks back with nothing selected", ns.UI.detailHeight)
+
+
+--------------------------------------------------------------------------------
+-- 17. The fast scan: one browse pass prices everything
+--------------------------------------------------------------------------------
+
+local browseDriver = ns.FastScan.driver
+local function browseEvent(event, payload)
+    local handler = browseDriver:GetScript("OnEvent")
+    if handler then handler(browseDriver, event, payload) end
+end
+
+--- Drive a browse pass: each slice answers, its pages are read, and the pass
+--- moves on to the next slice until it is done.
+local function runBrowsePass()
+    local guard = 0
+    while ns.FastScan:IsRunning() and guard < 60 do
+        browseEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        FlushMockTimers()
+        guard = guard + 1
+    end
+end
+
+ok(ns.FastScan:Available(), "the client exposes the browse query")
+
+-- The realm's browse rows are summaries: the price is per item and the quantity
+-- is how many are on offer at it.  Both rows land below their vendor value if
+-- read as lots, so the pass must take them as unit prices.
+ns:DB().prices[4304] = nil
+ns:DB().prices[1529] = nil
+SetMockBrowse({ {
+    { itemKey = { itemID = 4304 }, minPrice = 296, totalQuantity = 20 },
+    { itemKey = { itemID = 1529 }, minPrice = 895, totalQuantity = 8 },
+} })
+ok(ns.FastScan:Start({ 4304, 1529 }) == true, "a browse pass starts")
+ok(ns.FastScan:IsRunning(), "and reports that it is running")
+runBrowsePass()
+ok(not ns.FastScan:IsRunning(), "the pass finishes after its slices")
+
+local leather = ns.Prices:Get(4304)
+ok(leather ~= nil and leather.low == 296, "the browse price is the unit price", leather and leather.low)
+ok(leather and leather.source == "browse", "and it is labelled as a browse price", leather and leather.source)
+ok(leather and leather.complete == true, "a finished pass marks the price complete")
+local jade = ns.Prices:Get(1529)
+ok(jade ~= nil and jade.low == 895, "the second item is priced too", jade and jade.low)
+
+-- A realm that quotes lot prices: 6000c for 20 units is above the 150c vendor
+-- value, so the pass keeps the lot reading and stores 300c each.
+ns:DB().prices[4304] = nil
+SetMockBrowse({ {
+    { itemKey = { itemID = 4304 }, buyoutAmount = 6000, quantity = 20 },
+} })
+ns.FastScan:Reset()
+ok(ns.FastScan:Start({ 4304 }) == true, "a second pass starts")
+runBrowsePass()
+local lot = ns.Prices:Get(4304)
+ok(lot ~= nil and lot.low == 300, "a lot price is divided by its quantity", lot and lot.low)
+
+-- A complete pass that does not see an item means it is not listed: its old
+-- price goes, and the exact scan is asked to confirm the few absent items.
+ns:DB().prices[3864] = { low = 979, levels = { { price = 979, qty = 5 } }, at = time() - 60 }
+ns:DB().meta.lastBrowse = nil
+SetMockBrowse({ {
+    { itemKey = { itemID = 4304 }, minPrice = 296, totalQuantity = 20 },
+} })
+ns.FastScan:Reset()
+ok(ns.FastScan:Start({ 4304, 3864 }) == true, "a pass with an absent item starts")
+runBrowsePass()
+ok(ns.Prices:Get(3864) == nil, "an item the pass never saw loses its old price")
+
+-- Routing: a full book is browsed, a small gap is searched item by item.
+ns:DB().meta.lastBrowse = nil
+ns.Prices:Cancel()
+ns.Prices:Enqueue({}, "replace")
+ok(ns.Prices:ScanAll(false) == true, "a full scan starts")
+ok(ns.FastScan:IsRunning(), "and it browses the auction house", ns.FastScan:IsRunning())
+ns.Prices:Cancel()
+ok(not ns.FastScan:IsRunning(), "cancel stops the browse pass")
+ok(ns.Prices:IsScanning() == false, "and the window is idle again")
+ns.FastScan:Reset()
 
 --------------------------------------------------------------------------------
 -- Report

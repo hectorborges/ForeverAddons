@@ -13,7 +13,7 @@ forever`). `/sd` opens it.
 
 ```
 +----------------------------------------------------------------------------------+
-| [icon] SALVAGE DEALS                        1,344 crafts · 288/326 priced        |
+| [icon] SALVAGE DEALS                        1,214 crafts · 288/326 priced        |
 |        craft it, break it, sell what falls out                    37 profitable    |
 +-----------+----------------------------------------------------------------------+
 | PROFESSION| [ Search item, reagent, profession ]        [Refresh] [Stop] [Scan]   |
@@ -61,7 +61,7 @@ and ranks the results, so the Green Lens of the week floats to the top by itself
 |---|---|---|
 | Recipe catalogue | bundled `Data.lua` generated from **wowforever.be's client recipe dump** (`/tradeskills/forever/<profession>/recipes/`, build 1.60.1.70862) plus the server's public crafting feed (`auctionhouse.tk.gg/api/recipes`) | The site is scraped from the client itself, so it carries the **2026-12-08 crafting-cost hotfix** that changed the reagents of 191 recipes. The auction-house feed still served the pre-hotfix numbers, so it is only trusted for items now (quality, class, item level, vendor price) and for the Camping/gathering recipes the site has no page for. |
 | Recipe truth | the client's `C_TradeSkillUI.GetRecipeSchematic` | Opening any profession window re-reads every recipe in it and replaces the bundled row. A read is stamped with the client build **and** the data snapshot, so a patch or a data update invalidates yesterday's reads instead of letting their old reagent counts win. |
-| In this build? | the client's item database (`C_Item.GetItemInfoInstant`) and the bundled build stamp | 159 of the 2,494 catalogued recipes are not in this client build - Season of Discovery recipes the Forever client never took, and recipes the 2026-12-08 patch removed. They are hidden by default and never scanned. |
+| In this build / this season? | the client's item database (`C_Item.GetItemInfoInstant`), the bundled build stamp, and `C_Seasons.GetActiveSeason()` | 159 recipes are not in the client build (128 Season of Discovery recipes the server never took, 31 removed by the patch), and another 159 are Season of Discovery recipes the client ships but a Forever realm does not release. All 318 are hidden by default and never scanned; on a real SoD realm the season check releases the 159 again. |
 | Item facts | `C_Item` first, bundled catalogue second | quality, class, item level and vendor price decide the disenchant bracket and the vendor floor. |
 | Disenchant odds | Classic/Forever bracket table in `Disenchant.lua` | The same table CraftPlan and Forever Disenchant Guide settled on after reconciling Auctionator's measured rows, Disenchant Buddy and the wiki; disputed rows are marked and surfaced in the tooltip. |
 | Real results | the addon watches your own disenchants | A cast plus a bag diff identifies the item, the `You receive loot:` line gives the exact result, and the average replaces the table for that item. Custom items with no table can be *taught*. A bracket with a fixed outcome (one shard at 100%) is never overruled by a contradicting measurement — batched loot can inflate a count, so the table wins and the tooltip says so. |
@@ -84,27 +84,38 @@ so they are never ranked - including the Enchanting-made wands. Everything else
 follows the published table, and the tooltip always says which row was used and
 why.
 
-### Crafts that are not in this build
+### Crafts that are not released here
 
-The public feed mixes several game versions together. 159 of the 2,494 recipes
-it lists are **not in the Forever client**: Season of Discovery recipes the
-server never took, and the batch of obsolete recipes the 2026-12-08 patch
-removed. Ranking them invented deals for items nobody could craft, so the
-bundled catalogue now marks every recipe as in this build or not, and the
-window hides the rest by default:
+The public feed mixes several game versions together, and the Forever client
+ships Season of Discovery data that the realm never releases. Two groups are
+therefore excluded:
 
-* **In the game only** in the sidebar, or `/sd ingame on|off`;
+* **Not in the client build** — 159 recipes: 128 Season of Discovery recipes the
+  server never took, and 31 obsolete recipes the 2026-12-08 patch removed
+  (Stormcloth, the Ironforge set, the gnomish/goblin radios, Onyxia Scale
+  Breastplate, …).
+* **Season of Discovery only** — 159 recipes the client ships with
+  `SEASON OF DISCOVERY` data but that are not released on a Forever realm. They
+  are released again automatically if the client reports an active
+  Season of Discovery (`C_Seasons.GetActiveSeason() == SeasonOfDiscovery`), the
+  same check AtlasLoot and Disenchant Buddy use.
+
+That is 318 catalogued recipes, 230 of them disenchantable, hidden by default:
+
+* **Released only** in the sidebar (was "In the game only"), or
+  `/sd ingame on|off`;
 * hidden crafts are left out of the scan plan too, so "Scan prices" no longer
   spends searches on their materials;
-* the footer says how many are hidden (`... · 100 not in this build` in the
-  salvage view, out of 159 catalogued recipes);
-* opening a profession window and seeing one of them revives it immediately -
-  the client is always the authority;
+* the footer says how many are hidden (`... · 230 not released here`);
+* the detail panel says *Season of Discovery only* for a SoD craft you choose to
+  show;
+* opening a profession window and seeing a missing recipe revives it - the
+  client is always the authority;
 * the client's item database is a second opinion: if the client does not know
   the output item, the row is treated as out of build even when the bundled
   snapshot thinks otherwise.
 
-The check is a snapshot: the two DBC sources age, and a later patch can add a
+The build check is a snapshot: the sources age, and a later patch can add a
 recipe the file has never seen. The client answer (profession window) fixes
 that the moment you open it, and `tools/gen_data.py` refreshes the snapshot.
 
@@ -117,21 +128,70 @@ priced at the *deepest* price seen and the row is marked as a thin market
 (amber). A recipe whose materials cannot be priced at all is kept out of the
 ranking instead of being shown with a made-up cost.
 
+Everything in the ladder is a **unit price**. That matters most for plain item
+auctions (anything the auction house sells outside the commodity window): this
+client reports the buyout as *the price of one item* together with how many are
+on offer at that price, so a listing of 20 × Ornate Spyglass at 38s each comes
+back as "20 available, 38s". Reading that buyout as a stack total and dividing
+it by the quantity is what once turned 38s into 1s 90c — and a stack of 83
+Copper Rods, 28c each with a 24c vendor price, into 0.34c each. Because a vendor
+price is a hard floor under any listing, a stack total that lands below it is
+the sign the field was misread; the price book is versioned, so a book written
+by an older build is dropped and rebuilt rather than trusted.
+
 ## Scanning
 
-Prices can only be read while the auction house is open. Press **Scan prices**:
+Prices can only be read while the auction house is open. Press **Scan prices**.
 
-* the first scan prices every material in the catalogue (552 items, about four
-  minutes at the client's own search throttle);
+### Slices of the auction house, not 552 searches
+
+The obvious way to price a book is to ask the auction house about each material
+in turn — which is what the client throttles to roughly one search a second, so
+552 materials cannot be faster than several minutes. So the scan uses the other
+door the client offers: **the browse query** the Buy tab itself uses, with
+`RequestMoreBrowseResults` for the next page.
+
+It does *not* ask for the whole auction house at once. The client builds and
+sorts the entire result list before showing the first page, so a single
+everything-now query freezes the frame on a busy realm. Instead the scan walks
+the map one **class/subclass slice at a time** (Trade Goods alone is cloth,
+leather, metal, herbs, enchanting, elemental...), reads each slice, and moves
+on. Every query stays small enough for the client to answer without hitching,
+the queries are unsorted (sorting a slice is the expensive part), and there is
+a short pause between slices so the frame catches up. A slice that turns out to
+be huge is cut off at a fixed row budget and the rest of it is left to the exact
+scan.
+
+Two things make that safe:
+
+* **The pass is only trusted for what it saw.** Anything the catalogue needs but
+  the sweep did not find is handed straight to the exact search, which then runs
+  over that short list. A complete sweep also drops the old price of a material
+  that is no longer listed, so a delisted item cannot keep ranking a deal.
+* **The price field is read the realm's way.** Browse rows carry a price and a
+  quantity, and depending on the realm that price is either the lot or one item.
+  The vendor price settles it — no listing sits below what a vendor pays, so if
+  reading a row as a lot puts it under the item's vendor value, the realm means
+  per item. That vote is taken across the whole pass, not one row.
+
+If the auction house never answers a browse query (some builds reject an empty
+search), the scan notices within a few seconds and falls back to the exact
+one-search-per-material sweep on its own. `/sd scan full` asks for that exact
+sweep directly, and turning **fast scan** off (`/sd fast off`) keeps every price
+on it.
+
+* the first scan prices every material in the catalogue (552 items — one browse
+  sweep, or the exact sweep if the client refuses it);
 * after that, **Scan prices** only refreshes what is missing or older than six
   hours, so a routine visit takes seconds;
-* `/sd scan all` forces a full refresh;
+* `/sd scan all` re-prices everything; `/sd scan full` does it the slow, exact
+  way;
 * the footer shows progress, and **Stop** cancels without losing what was priced.
 
-Searches are paced to stay under the client's documented limit (~100/minute),
-retried once if the server drops one, and read in full when the result set is
-paginated. Prices are remembered per realm and faction for 30 days; the age of
-the oldest price behind a row is always shown.
+Exact searches are paced to stay under the client's documented limit
+(~100/minute), retried once if the server drops one, and read in full when the
+result set is paginated. Prices are remembered per realm and faction for 30 days;
+the age of the oldest price behind a row is always shown.
 
 ## The window
 
@@ -153,10 +213,30 @@ the oldest price behind a row is always shown.
   bracket), red = a price is missing.
 * **Sorting** — click any column header. Profit is the default; margin answers
   "what is the best use of 100g".
+* **Arcane Salvager** — a tick box under the filters, on by default. On a
+  **green** item the salvager's buff gives the material that dropped a second
+  roll: +1 dust or essence at a chance (50% by default, a community estimate).
+  The ranking therefore counts, per material type, `drop chance × bonus` more
+  material — dust 75% becomes +0.375 a disenchant, essence 20% becomes +0.100,
+  and shards are untouched because the buff does not roll them. Blue and purple
+  items are unaffected, and measured disenchants are left exactly as observed
+  (buff included or not). Untick it to rank greens without the buff;
+  `/sd salvager bonus <pct>` changes the chance once better testing pins it
+  down, and `/sd salvager on|off` does the same from chat.
 * **Detail panel** — click a row: every material with its own price, the exact
   disenchant table with chances, the vendor floor, the sample count when the
   value is measured, and buttons that search the item or all of its materials in
-  Auctionator (or the auction house search box).
+  Auctionator (or the auction house search box). The panel grows with the
+  recipe: a craft with eight materials shows eight rows, never a "(+4 more)".
+* **Click a material to buy it** — the first click prices that material (a
+  commodity quote, or the cheapest single-item auction), the second click buys
+  it, still inside the click because this client only allows a bid from a real
+  click. The row is red while it is being priced or waiting for that second
+  click, green once it went through, amber when the auction house said no
+  (clicking again retries). A lot of several items is left to the auction
+  house's own Buy tab: this client reports a search row's buyout as the price of
+  one item, so the lot price cannot be read and a guess would either underbid
+  silently or overpay by the stack.
 * **Search** — matches the item, the profession, the category and the reagents,
   so "jade" finds everything that uses Jade.
 * **Shift-click** a row with the chat box open to insert an item link;
@@ -175,6 +255,10 @@ vendored). `/sd view vendor` switches without touching the mouse.
 
 ## In the auction house
 
+**Search materials** puts both halves of the row into Auctionator's shopping
+list: what the craft eats and what its disenchant gives back, so the value of
+the output is on screen next to the cost of the input.
+
 A small **TOOLS** strip sits next to Auctionator's **Disenchant** button on the
 Shopping tab: **Salvage Deals** and **Undercut Lab**. Each button toggles its
 window and carries a gold underline while that window is open.
@@ -191,7 +275,9 @@ auction house frame.
 |---|---|
 | `/sd` | show or hide the window |
 | `/sd scan` | price missing/stale materials (auction house open) |
-| `/sd scan all` | price everything again |
+| `/sd scan all` | price everything again (browse sweep) |
+| `/sd scan full` | price everything with one exact search per material |
+| `/sd fast on\|off` | use the browse sweep for full scans (default on) |
 | `/sd stop` | stop a running scan |
 | `/sd view salvage\|vendor` | disenchant ranking or craft-to-vendor ranking |
 | `/sd sort profit\|margin\|value\|cost\|floor\|itemlevel\|name` | change the ranking |
@@ -200,9 +286,11 @@ auction house frame.
 | `/sd epics one\|classic` | epic iLvl 61+ disenchant count (one crystal here) |
 | `/sd rares one\|classic` | rare iLvl 56-65 (one shard here, no crystal roll) |
 | `/sd verify` | re-read the open profession window's recipes |
-| `/sd ingame on\|off` | hide (or show) crafts that are not in this client build |
+| `/sd ingame on\|off` | hide (or show) crafts that are not released on this realm |
 | `/sd learn on\|off` | learn from real disenchants (default on) |
 | `/sd forget [name]` | forget measured disenchant results (all, or one item) |
+| `/sd salvager on\|off` | count the Arcane Salvager buff on greens (default on) |
+| `/sd salvager bonus 50` | the bonus chance the salvager uses, in percent |
 | `/sd prices` | forget every stored price |
 | `/sd data` | catalogue and price coverage |
 | `/sd debug` | client capabilities, scan state and what is saved |
@@ -244,7 +332,7 @@ python tools/gen_data.py --refresh  # re-downloads the pages and the feed
 ```
 
 Re-run it after a content patch: the site follows the client build, so the
-reagent lists, the removed recipes and the "not in this build" flags all move
+reagent lists, the removed recipes and the "not released here" flags all move
 together. The `--refresh` flag is what you want after a hotfix. The client still
 overrides the file recipe by recipe whenever a profession window is opened, so a
 missed patch is corrected in game as soon as you look at that profession.
@@ -254,12 +342,12 @@ snapshots are cached in `.build/` so re-runs do not re-download.
 
 ## Tests
 
-The maths, the catalogue, the filters, the loot parser and the window's refresh
-path all run offline:
+The maths, the catalogue, the filters, the loot parser, the buy-two-clicks
+flow and the window's refresh path all run offline:
 
 ```
 python tests/run_tests.py
 ```
 
 Requires `lupa` (`pip install lupa`). The suite loads a mock Forever client,
-then every file in the `.toc` in order, then 167 assertions.
+then every file in the `.toc` in order, then 211 assertions.

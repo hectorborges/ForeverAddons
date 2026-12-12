@@ -80,8 +80,13 @@ local function RowFor(record, depth, priceOf, cut, view)
         -- opinion, in case the catalogue is older than the running client.
         available = record.available ~= false,
         clientKnown = item.clientKnown,
+        -- A Season of Discovery recipe can be in the client and still not be
+        -- released: the realm decides.
+        sodOnly = record.sodOnly == true,
     }
-    row.inGame = row.available and item.clientKnown ~= false
+    row.inGame = row.available
+        and item.clientKnown ~= false
+        and (not row.sodOnly or ns:IsSoDRealm())
 
     local deEligible = ns.IsDisenchantable(item)
     local vendorValue = (item.vendorSell or 0) * (record.made or 1)
@@ -146,6 +151,10 @@ local function RowFor(record, depth, priceOf, cut, view)
         row.deNet = value.net
         row.deGross = value.gross
         row.dePerItem = value.net / math.max(1, row.made)
+        -- The value is the expected return with the Arcane Salvager's buff
+        -- applied, when it is on; the tooltip says so.
+        row.salvager = estimate.salvager or false
+        row.salvagerBonus = estimate.salvagerBonus
         if not value.complete then
             row.flags.dePartial = true
             -- An unpriced disenchant material must not make the profit look
@@ -309,7 +318,7 @@ local function PassesFilter(row, settings)
 end
 
 -- Exposed for the offline tests: the filter is the one place that decides what
--- "not in this build" means, so it is worth exercising directly.
+-- "released here" means, so it is worth exercising directly.
 Model.PassesFilter = PassesFilter
 
 function Model:Rebuild()

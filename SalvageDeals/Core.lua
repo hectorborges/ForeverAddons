@@ -10,7 +10,7 @@ local ADDON, ns = ...
 ns = ns or {}
 
 ns.name = ADDON
-ns.version = "1.1.0"
+ns.version = "1.4.0"
 ns.prefix = "|cffd8b25cSalvage Deals|r"
 
 -- Auction house cut on a sale.  Deposits are ignored everywhere: they are
@@ -41,10 +41,19 @@ local DEFAULTS = {
         minProfit = 100,
         maxCost = 0,          -- copper, 0 = no cap
         autoScan = true,
+        -- Price the book with one browse sweep of the auction house instead of
+        -- one throttled search per material.  /sd scan full forces the exact
+        -- search when a number has to be verified.
+        fastScan = true,
         tooltips = true,
         -- Epic items on this server always disenchant into one Nexus Crystal.
         -- Set true to use the published Classic 1-2 split instead.
         epicClassic = false,
+        -- The Arcane Salvager buff: on a green item, the material that drops has
+        -- a chance to drop one more unit.  Community-derived, so the chance is a
+        -- setting (see /sd salvager), and the tick box starts on.
+        salvager = true,
+        salvagerBonus = 0.5,
         learn = true,
         width = 1010,
         height = 660,
@@ -275,11 +284,28 @@ ns.EVENT = {
 
 local db
 
+-- Bumped whenever a stored price can be wrong in a way the numbers themselves
+-- do not reveal.  2: item auctions are read as unit prices (a stack total was
+-- being divided by the quantity, which made every stackable material several
+-- times too cheap and invented profitable crafts).
+local PRICE_SCHEMA = 2
+
 function ns:DB()
     if db then return db end
     if type(SalvageDealsDB) ~= "table" then SalvageDealsDB = {} end
     db = SalvageDealsDB
     ns.CopyDefaults(DEFAULTS, db)
+
+    if (db.meta.priceSchema or 1) < PRICE_SCHEMA then
+        local had = 0
+        for _ in pairs(db.prices) do had = had + 1 end
+        db.meta.priceSchema = PRICE_SCHEMA
+        if had > 0 then
+            db.prices = {}
+            ns:Print(("dropped %d old price%s - they were read from item auctions in a way that made stacks too cheap. Scan prices again."):format(
+                had, had == 1 and "" or "s"))
+        end
+    end
     -- One-time migration: the profit floor used to default to 0, so an existing
     -- profile would keep showing copper-level profits after the default moved to
     -- one silver.  Only touch it once, and only if it is still the old default.
@@ -341,6 +367,38 @@ function ns:RecipeStamp()
     local data = self.Data and self.Data.stamp
     if not build and not data then return nil end
     return ("%s|%s"):format(tostring(build or "?"), tostring(data or "?"))
+end
+
+-- Is this client running the Season of Discovery ruleset?  The Forever client
+-- ships Season of Discovery items in its data (the bundle carries 287 recipes
+-- filed under "SEASON OF DISCOVERY") but they are not released on a Forever
+-- realm, so they must not be ranked.  AtlasLoot and Disenchant Buddy use the
+-- same check: an active season whose id is SeasonOfDiscovery.
+local isSoD
+
+function ns:IsSoDRealm()
+    if isSoD ~= nil then return isSoD end
+    local seasons = _G.C_Seasons
+    local active = false
+    if type(seasons) == "table" then
+        local ok, value = pcall(function()
+            if type(seasons.HasActiveSeason) == "function" and not seasons.HasActiveSeason() then
+                return false
+            end
+            if type(seasons.GetActiveSeason) ~= "function" then return false end
+            local id = (_G.Enum and _G.Enum.SeasonID
+                and _G.Enum.SeasonID.SeasonOfDiscovery) or 2
+            return seasons.GetActiveSeason() == id
+        end)
+        active = ok and value == true
+    end
+    isSoD = active
+    return isSoD
+end
+
+--- Forget the cached season answer (the tests use this; in game it never moves).
+function ns:ResetSeasonCache()
+    isSoD = nil
 end
 
 --- Put every setting back to its default, keeping prices and learned data.

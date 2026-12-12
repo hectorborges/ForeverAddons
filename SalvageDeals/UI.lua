@@ -20,7 +20,11 @@ local TOOLBAR_H = 30
 local COLUMNS_H = 22
 local FOOTER_H = 30
 local SIDEBAR_W = 184
-local DETAIL_H = 146
+local DETAIL_H = 146          -- height with four rows: the smallest the panel gets
+local DETAIL_ROWS = 8         -- every recipe in the catalogue fits (the widest has 8)
+local DETAIL_ROW_H = 18
+local DETAIL_HEAD = 48        -- summary line, then the column headers
+local DETAIL_TAIL = 26        -- footer line and the action buttons
 local ROW_H = 22
 local MIN_W = 900
 local MIN_H = 600
@@ -450,6 +454,10 @@ function UI:ShowRowTooltip(row)
         local cut = ns:Settings().cut or ns.DEFAULT_CUT
         add(("Disenchant   %s net  (after %d%% auction house cut)"):format(
             ns.MoneyExact(entry.deNet), ns.Round(cut * 100)), C.text)
+        if entry.salvager then
+            add(("    includes the Arcane Salvager (+%d%% dust and essence on greens)"):format(
+                ns.Round((entry.salvagerBonus or 0.5) * 100)), C.textFaint, 11)
+        end
         for index, line in ipairs(entry.de.rows or {}) do
             if index > 3 then break end
             local chance = line.chance and ("%.1f%%"):format(line.chance) or ""
@@ -517,15 +525,22 @@ local function CreateDetail(parent)
     detail.summary = Theme.Label(detail, "", Theme.font.body, C.text)
     detail.summary:SetPoint("TOPLEFT", 2, -10)
 
-    detail.leftHeader = Theme.Label(detail, "MATERIALS", Theme.font.body, C.goldDim)
+    detail.leftHeader = Theme.Label(detail, "MATERIALS  ·  cost to buy", Theme.font.body, C.goldDim)
     detail.leftHeader:SetPoint("TOPLEFT", 2, -32)
 
-    detail.rightHeader = Theme.Label(detail, "DISENCHANTS INTO", Theme.font.body, C.goldDim)
+    detail.rightHeader = Theme.Label(detail, "DISENCHANTS INTO  ·  value per disenchant", Theme.font.body, C.goldDim)
     detail.rightHeader:SetPoint("TOPLEFT", 2, -32)
 
     local function CreateDetailLine()
-        local line = CreateFrame("Frame", nil, detail)
+        -- A button, not a plain frame: a material row buys that material when
+        -- it is clicked (see Purchase.lua), so it has to take clicks and show a
+        -- hover highlight.
+        local line = CreateFrame("Button", nil, detail)
         line:SetHeight(18)
+        line:RegisterForClicks("LeftButtonUp")
+        line.highlight = line:CreateTexture(nil, "HIGHLIGHT")
+        line.highlight:SetAllPoints()
+        line.highlight:SetColorTexture(Theme.RGBA(C.gold, 0.10))
         line.icon = Theme.Icon(line, 14)
         line.icon:SetPoint("LEFT", 4, 0)
         line.name = Theme.Label(line, "", Theme.font.body, C.textDim)
@@ -537,11 +552,27 @@ local function CreateDetail(parent)
         line.value = Theme.Label(line, "", Theme.font.body, C.textDim)
         line.value:SetJustifyH("RIGHT")
         line:Hide()
+
+        line:SetScript("OnClick", function(self)
+            if self.clickItem and ns.Purchase then
+                ns.Purchase:Click(self.clickItem, self.clickCount or 1)
+            end
+        end)
+        line:SetScript("OnEnter", function(self)
+            if not self.tipLines then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(self.tipTitle or "", 1, 0.82, 0.4)
+            for _, text in ipairs(self.tipLines) do
+                GameTooltip:AddLine(text, 1, 1, 1, true)
+            end
+            GameTooltip:Show()
+        end)
+        line:SetScript("OnLeave", function() GameTooltip:Hide() end)
         return line
     end
 
     detail.leftRows = {}
-    for index = 1, 4 do
+    for index = 1, DETAIL_ROWS do
         detail.leftRows[index] = CreateDetailLine()
     end
     detail.rightRows = {}
@@ -713,8 +744,25 @@ local function CreateMainFrame()
 
     sidebar.toggleProfitable = Toggle("Profitable crafts", "onlyProfitable")
     sidebar.toggleKnown = Toggle("Recipes I know", "knownOnly")
-    sidebar.toggleInGame = Toggle("In the game only", "inGameOnly")
+    sidebar.toggleInGame = Toggle("Released only", "inGameOnly")
     sidebar.toggleThin = Toggle("Hide thin markets", "hideThin")
+
+    -- A tick box rather than a chip: this is not a filter, it is the assumption
+    -- the profit is worked out with.  On by default, since that is how the
+    -- player disenchants greens.
+    local salvager = Theme.Check(sidebar, "Arcane Salvager", SIDEBAR_W - 12)
+    salvager.onToggle = function(checked)
+        ns:SetSetting("salvager", checked)
+        UI:RefreshSidebar()
+    end
+    salvager.onTooltip = function(tip)
+        local bonus = tonumber(ns:Settings().salvagerBonus) or 0.5
+        tip:SetText("Arcane Salvager", 1, 0.82, 0.4)
+        tip:AddLine("Greens only. When dust or essence drops, it has a chance to drop one more unit; the ranking counts that extra material as value. Shards, and blue or purple items, are unaffected.", 1, 1, 1, true)
+        tip:AddLine(("Chance used: %d%%. /sd salvager bonus <pct> changes it."):format(ns.Round(bonus * 100)), 0.8, 0.8, 0.8, true)
+        tip:AddLine("Turn it off to rank greens without the buff.", 0.8, 0.8, 0.8, true)
+    end
+    sidebar.salvagerCheck = salvager
 
     local minLabel = Theme.Label(sidebar, "MIN PROFIT", Theme.font.body, C.goldDim)
     minLabel:SetPoint("TOPLEFT", 0, -16)
@@ -988,8 +1036,8 @@ function UI:Layout()
     -- left, so it scrolls instead of growing under the detail panel.
     local sidebar = self.frame.sidebar
     local frameHeight = self.frame:GetHeight() or 660
-    local available = frameHeight - (HEADER_H + 10) - (DETAIL_H + FOOTER_H + 8)
-    local listHeight = math.max(44, available - 266)
+    local available = frameHeight - (HEADER_H + 10) - ((self.detailHeight or DETAIL_H) + FOOTER_H + 8)
+    local listHeight = math.max(44, available - 290)
     sidebar.professionHolder:SetHeight(listHeight)
     sidebar.professionList.scroll:SetHeight(listHeight)
     sidebar.professionList:SetWidth2(SIDEBAR_W - 12)
@@ -1017,6 +1065,9 @@ function UI:Layout()
         chip:SetPoint("TOPLEFT", 0, toggleY)
         toggleY = toggleY - 22
     end
+    sidebar.salvagerCheck:ClearAllPoints()
+    sidebar.salvagerCheck:SetPoint("TOPLEFT", 0, toggleY - 2)
+    toggleY = toggleY - 24
     sidebar.minLabel:ClearAllPoints()
     sidebar.minLabel:SetPoint("TOPLEFT", 0, toggleY - 6)
     sidebar.minBox:ClearAllPoints()
@@ -1228,6 +1279,10 @@ function UI:RefreshSidebar()
     sidebar.toggleInGame:SetActive(settings.inGameOnly ~= false)
     sidebar.toggleThin:SetActive(settings.hideThin)
 
+    local bonus = tonumber(settings.salvagerBonus) or 0.5
+    sidebar.salvagerCheck:SetLabel(("Arcane Salvager +%d%%"):format(ns.Round(bonus * 100)))
+    sidebar.salvagerCheck:SetChecked(settings.salvager ~= false)
+
     if (settings.minProfit or 0) > 0 then
         sidebar.minBox.box:SetText(ns.Money(settings.minProfit):gsub("%s", ""))
         sidebar.minBox.hint:Hide()
@@ -1252,11 +1307,20 @@ function UI:RefreshFooter()
 
     if ns.Prices:IsScanning() then
         local state = ns.Prices:State()
-        local text = ("Pricing %s  (%d/%d)"):format(state.currentName or "materials", state.done or 0, state.total or 0)
+        local text, fraction
+        if state.browse then
+            -- One sweep of the auction house: there is no item counter to show,
+            -- so report the page and how many listings are in hand.
+            text = ("Browsing the auction house  ·  part %d/%d  ·  %d listings  ·  %d materials priced"):format(
+                state.group or 1, state.groups or 1, state.rows or 0, state.done or 0)
+            fraction = 0
+        else
+            text = ("Pricing %s  (%d/%d)"):format(state.currentName or "materials", state.done or 0, state.total or 0)
+            fraction = (state.total or 0) > 0 and ((state.done or 0) / state.total) or 0
+        end
         self.frame.book:SetText(text)
         local progress = self.frame.progress
         progress:Show()
-        local fraction = (state.total or 0) > 0 and ((state.done or 0) / state.total) or 0
         progress.fill:SetWidth(math.max(0, self.frame.footer:GetWidth() - 4) * ns.Clamp(fraction, 0, 1))
     else
         self.frame.progress:Hide()
@@ -1281,7 +1345,7 @@ function UI:RefreshFooter()
     end
     if settings.inGameOnly ~= false and (counts.notInGame or 0) > 0 then
         self.frame.book:SetText(self.frame.book:GetText()
-            .. ("  ·  %d not in this build"):format(counts.notInGame))
+            .. ("  ·  %d not released here"):format(counts.notInGame))
     end
 
     if self.frame.status and (self.frame.status:GetText() or "") == "" then
@@ -1304,6 +1368,23 @@ end
 -- Detail
 --------------------------------------------------------------------------------
 
+--- The detail panel grows with its content, so a recipe with eight materials
+--- shows eight rows instead of a "(+4 more)" the player cannot open.
+function UI:ApplyDetailHeight(rows)
+    rows = ns.Clamp(tonumber(rows) or 4, 1, DETAIL_ROWS)
+    local height = math.max(DETAIL_H, DETAIL_HEAD + rows * DETAIL_ROW_H + DETAIL_TAIL)
+    if self.detailHeight == height then return end
+    self.detailHeight = height
+    if not self.frame then return end
+
+    self.frame.detail:SetHeight(height)
+    local listHolder = self.frame.listHolder
+    listHolder:ClearAllPoints()
+    listHolder:SetPoint("TOPLEFT", self.frame.columns, "BOTTOMLEFT", 0, -2)
+    listHolder:SetPoint("BOTTOMRIGHT", self.frame, "BOTTOMRIGHT", -(PAD + 4), height + FOOTER_H + 6)
+    self:Layout()
+end
+
 function UI:RefreshDetail()
     local detail = self.frame.detail
     local entry = self.selectedEntry
@@ -1316,6 +1397,7 @@ function UI:RefreshDetail()
         detail.footer:SetText("")
         for _, line in ipairs(detail.leftRows) do line:Hide() end
         for _, line in ipairs(detail.rightRows) do line:Hide() end
+        self:ApplyDetailHeight(4)
         return
     end
 
@@ -1343,40 +1425,86 @@ function UI:RefreshDetail()
     local shown = 0
     for index, reagent in ipairs(entry.reagentLines) do
         local line = detail.leftRows[index]
-        if not line or index > 4 then break end
+        if not line then break end
         shown = index
         line:Show()
         line:ClearAllPoints()
-        line:SetPoint("TOPLEFT", 0, -48 - (index - 1) * 18)
+        line:SetPoint("TOPLEFT", 0, -DETAIL_HEAD - (index - 1) * DETAIL_ROW_H)
         line:SetWidth(leftWidth - 8)
         line.icon:SetItem(reagent.itemID)
         line.name:SetText(Truncate(ns:ItemName(reagent.itemID), math.floor(leftNameWidth / 6.2)))
         line.name:SetWidth(leftNameWidth)
-        line.name:SetTextColor(Theme.RGBA(C.text))
         line.amount:SetText("x" .. tostring(reagent.count))
-        line.amount:SetTextColor(Theme.RGBA(C.textFaint))
         line.amount:ClearAllPoints()
         line.amount:SetPoint("LEFT", leftAmountX, 0)
         line.amount:SetWidth(44)
         line.chance:SetText("")
+
+        -- Click behaviour: the first click prices the material, the second one
+        -- buys it.  The colour is the state, so a red row is mid-lookup and a
+        -- green one has been bought.
+        local phase, state
+        if ns.Purchase then phase, state = ns.Purchase:State(reagent.itemID) end
+        line.clickItem = reagent.itemID
+        line.clickCount = reagent.count
+        line.tipTitle = ns:ItemName(reagent.itemID)
+        line.tipLines = {
+            ("Need %d for this craft."):format(reagent.count),
+        }
+        local nameColor, valueColor = C.text, (reagent.missing and C.amber or C.textDim)
+        if phase == "bought" then
+            nameColor, valueColor = C.green, C.green
+            line.tipLines[#line.tipLines + 1] = "Bought. Click to buy another."
+        elseif phase == "ready" then
+            nameColor, valueColor = C.red, C.red
+            local amount = state and state.quote and state.quote.total
+                or (state and state.listing and state.listing.price)
+            line.tipLines[#line.tipLines + 1] = amount
+                and ("Ready: %s — click again to buy."):format(ns.Money(amount))
+                or "Ready — click again to buy."
+        elseif phase == "looking" then
+            nameColor, valueColor = C.red, C.red
+            line.tipLines[#line.tipLines + 1] = "Pricing it at the auction house…"
+        elseif phase == "lot" then
+            nameColor, valueColor = C.amber, C.amber
+            local lot = state and state.lot
+            line.tipLines[#line.tipLines + 1] = lot
+                and ("Only lots: %d for %s each. Click to open the search."):format(
+                    lot.quantity, ns.Money(lot.price))
+                or "Only lots are listed. Click to open the search."
+        elseif phase == "failed" then
+            nameColor, valueColor = C.amber, C.amber
+            line.tipLines[#line.tipLines + 1] = "The auction house said no — click to retry."
+        elseif not ns.Prices:IsOpen() then
+            line.tipLines[#line.tipLines + 1] = "Open the auction house to buy this."
+        else
+            line.tipLines[#line.tipLines + 1] = "Click to price it. Click again to buy."
+        end
+        line.name:SetTextColor(Theme.RGBA(nameColor))
+
         if reagent.cost then
             line.value:SetText(ns.Money(reagent.cost))
-            line.value:SetTextColor(Theme.RGBA(reagent.missing and C.amber or C.textDim))
         else
             line.value:SetText("no price")
-            line.value:SetTextColor(Theme.RGBA(C.amber))
+            valueColor = C.amber
         end
+        line.value:SetTextColor(Theme.RGBA(valueColor))
         line.value:ClearAllPoints()
         line.value:SetPoint("RIGHT", line, "RIGHT", -2, 0)
         line.value:SetWidth(86)
     end
     for index = shown + 1, #detail.leftRows do
-        detail.leftRows[index]:Hide()
+        local line = detail.leftRows[index]
+        line:Hide()
+        line.clickItem, line.tipLines, line.tipTitle = nil, nil, nil
     end
-    if #entry.reagentLines > 4 then
-        detail.leftHeader:SetText(("MATERIALS  (+%d more)"):format(#entry.reagentLines - 4))
+    if #entry.reagentLines > shown then
+        -- Not expected (the widest recipe in the catalogue has eight), but a
+        -- newer catalogue must not silently swallow a material.
+        detail.leftHeader:SetText(("MATERIALS  (+%d more)  ·  click to buy"):format(
+            #entry.reagentLines - shown))
     else
-        detail.leftHeader:SetText("MATERIALS")
+        detail.leftHeader:SetText("MATERIALS  ·  click to buy")
     end
 
     -- Right-hand block ----------------------------------------------------
@@ -1410,7 +1538,9 @@ function UI:RefreshDetail()
         line.value:ClearAllPoints()
         line.value:SetPoint("RIGHT", line, "RIGHT", -2, 0)
         line.value:SetWidth(82)
+        line.clickItem, line.tipLines, line.tipTitle = nil, nil, nil
         detail.rightHeader:SetText("VENDOR PAYS")
+        used = 1
     end
 
     for index, result in ipairs(deRows) do
@@ -1443,6 +1573,25 @@ function UI:RefreshDetail()
         line.value:ClearAllPoints()
         line.value:SetPoint("RIGHT", line, "RIGHT", -2, 0)
         line.value:SetWidth(82)
+
+        -- The number in the value column is what one disenchant is worth, not
+        -- the price of the material; say both so "0.05x 5% 3s 55c" is not read
+        -- as "a Small Radiant Shard costs 3s 55c".
+        line.clickItem = nil
+        line.tipTitle = ns:ItemName(result.itemID)
+        line.tipLines = {}
+        if result.unit then
+            line.tipLines[#line.tipLines + 1] = ("%s each at the auction house."):format(
+                ns.Money(result.unit))
+        else
+            line.tipLines[#line.tipLines + 1] = "No price for this material yet."
+        end
+        line.tipLines[#line.tipLines + 1] = ("%.2f per disenchant%s."):format(
+            result.perCast,
+            (result.chance and result.chance < 99.9) and (" (%.0f%% chance)"):format(result.chance) or "")
+        if result.unit then
+            line.tipLines[#line.tipLines + 1] = ("Worth %s per disenchant."):format(ns.Money(result.value))
+        end
     end
     if not vendorView then
         for index = used + 1, #detail.rightRows do
@@ -1451,11 +1600,13 @@ function UI:RefreshDetail()
         if #deRows == 0 then
             detail.rightHeader:SetText("NO VERIFIED DISENCHANT TABLE")
         elseif #deRows > 4 then
-            detail.rightHeader:SetText(("DISENCHANTS INTO  (+%d more)"):format(#deRows - 4))
+            detail.rightHeader:SetText(("DISENCHANTS INTO  (+%d more)  ·  value per disenchant"):format(#deRows - 4))
         else
-            detail.rightHeader:SetText("DISENCHANTS INTO")
+            detail.rightHeader:SetText("DISENCHANTS INTO  ·  value per disenchant")
         end
     end
+
+    self:ApplyDetailHeight(math.max(shown, used, 1))
 
     local costText = entry.flags and entry.flags.unpriced and "?" or ns.Money(entry.cost)
     local totalText
@@ -1479,9 +1630,13 @@ function UI:RefreshDetail()
         end
     end
     local age = entry.priceAge or 0
+    if entry.salvager then
+        totalText = totalText .. ("  ·  salvager +%d%%"):format(
+            ns.Round((entry.salvagerBonus or 0.5) * 100))
+    end
     totalText = totalText .. ("  ·  prices %s"):format(ns.Age(age))
     if entry.inGame == false then
-        totalText = totalText .. "  ·  not in this client build"
+        totalText = totalText .. (entry.sodOnly and "  ·  Season of Discovery only" or "  ·  not released here")
     end
     detail.footer:SetText(totalText)
     detail.footer:SetTextColor(Theme.RGBA((entry.profit or 0) >= 0 and C.greenDim or C.red))
@@ -1561,10 +1716,18 @@ function UI:SearchItem(itemID)
 end
 
 function UI:SearchMaterials(entry)
-    local names = {}
-    for _, reagent in ipairs(entry.reagentLines or {}) do
-        names[#names + 1] = ns:ItemName(reagent.itemID)
+    -- Both halves of the row matter: what the craft eats and what the
+    -- disenchant gives back.  Searching only the reagents left the player
+    -- guessing what the materials it produces are worth.
+    local names, seen = {}, {}
+    local function add(itemID)
+        itemID = tonumber(itemID)
+        if not itemID or seen[itemID] then return end
+        seen[itemID] = true
+        names[#names + 1] = ns:ItemName(itemID)
     end
+    for _, reagent in ipairs(entry.reagentLines or {}) do add(reagent.itemID) end
+    for _, result in ipairs((entry.de and entry.de.rows) or {}) do add(result.itemID) end
     if #names == 0 then return end
 
     if not ns.Prices:IsOpen() then
@@ -1576,7 +1739,7 @@ function UI:SearchMaterials(entry)
     if api then
         local search = api.MultiSearchExact or api.MultiSearch
         if pcall(search, ADDON, names) then
-            UI:SetStatus(("Searching Auctionator for %d materials."):format(#names), "info")
+            UI:SetStatus(("Searching Auctionator for %d materials and disenchant materials."):format(#names), "info")
             return
         end
     end
@@ -1691,6 +1854,7 @@ end
 local function PrintHelp()
     ns:Print("|cffd8b25c/sd|r - show or hide the window")
     ns:Print("|cffd8b25c/sd scan|r - price every material (auction house must be open)")
+    ns:Print("|cffd8b25c/sd scan all|full|r - re-price everything, fast or one search at a time")
     ns:Print("|cffd8b25c/sd stop|r - stop a running scan")
     ns:Print("|cffd8b25c/sd sort profit|margin|value|cost|floor|itemlevel|name|r")
     ns:Print("|cffd8b25c/sd view salvage|vendor|r - disenchant ranking or craft->vendor ranking")
@@ -1699,8 +1863,10 @@ local function PrintHelp()
     ns:Print("|cffd8b25c/sd epics one|classic|r - epic disenchant count (one crystal here)")
     ns:Print("|cffd8b25c/sd verify|r - re-read the open profession's recipes")
     ns:Print("|cffd8b25c/sd learn on|off|r - learn real disenchant results")
-    ns:Print("|cffd8b25c/sd ingame on|off|r - hide crafts that are not in this client build")
+    ns:Print("|cffd8b25c/sd ingame on|off|r - hide unreleased crafts (SoD-only, removed)")
     ns:Print("|cffd8b25c/sd forget [name]|r - clear measured disenchant results (all, or one item)")
+    ns:Print("|cffd8b25c/sd salvager on|off|r - count the Arcane Salvager buff on greens (default on)")
+    ns:Print("|cffd8b25c/sd salvager bonus 50|r - the bonus chance the salvager uses, in percent")
     ns:Print("|cffd8b25c/sd prices|r - forget every stored price")
     ns:Print("|cffd8b25c/sd data|r - what the catalogue covers")
     ns:Print("|cffd8b25c/sd debug|r - client capabilities and scan state")
@@ -1718,12 +1884,44 @@ local function HandleSlash(input)
     elseif command == "scan" then
         if rest == "all" then
             if ns.Prices:IsOpen() then
+                ns.Prices:ScanAll(false)
+            else
+                ns:Print("open the auction house first.")
+            end
+        elseif rest == "full" or rest == "slow" or rest == "exact" then
+            -- One throttled search per material: slow, but nothing is inferred
+            -- from the browse list.
+            if ns.Prices:IsOpen() then
+                ns:Print("pricing every material one search at a time.")
                 ns.Prices:Enqueue(ns.Catalog:PricePlan(false), "replace")
             else
                 ns:Print("open the auction house first.")
             end
         else
             UI:Scan()
+        end
+    elseif command == "salvager" then
+        local mode, value = (rest or ""):match("^(%S*)%s*(.*)$")
+        mode, value = (mode or ""):lower(), tonumber(value)
+        if mode == "on" or mode == "off" then
+            ns:SetSetting("salvager", mode == "on")
+        elseif mode == "bonus" and value then
+            -- Percent, the way it is talked about: /sd salvager bonus 50.
+            value = math.max(0, math.min(100, value))
+            ns:SetSetting("salvagerBonus", value / 100)
+        end
+        local settings = ns:Settings()
+        ns:Print(("the Arcane Salvager buff is %s, +%d%% dust and essence on greens%s - /sd salvager on|off, /sd salvager bonus <pct>"):format(
+            settings.salvager ~= false and "counted" or "ignored",
+            math.floor(((tonumber(settings.salvagerBonus) or 0.5) * 100) + 0.5),
+            settings.salvager ~= false and "" or " (the bonus above only applies when it is counted)"))
+    elseif command == "fast" then
+        if rest == "off" or rest == "on" then
+            ns:SetSetting("fastScan", rest == "on")
+            ns:Print(rest == "on" and "full scans browse the auction house."
+                or "full scans search every material individually.")
+        else
+            ns:Print("fast scans are " .. (ns:Settings().fastScan ~= false and "on" or "off") .. " - /sd fast on|off")
         end
     elseif command == "stop" then
         ns.Prices:Cancel()
@@ -1803,10 +2001,10 @@ local function HandleSlash(input)
         UI:RefreshSidebar()
         local counts = ns.Model:Counts()
         if enable then
-            ns:Print(("showing only crafts this client can make (%d hidden as not in this build).")
+            ns:Print(("showing only released crafts (%d hidden as unreleased).")
                 :format(counts.notInGame or 0))
         else
-            ns:Print(("showing every catalogued recipe, including %d that are not in this build.")
+            ns:Print(("showing every catalogued recipe, including %d that are unreleased.")
                 :format(counts.notInGame or 0))
         end
     elseif command == "forget" then
@@ -1838,9 +2036,9 @@ local function HandleSlash(input)
         ns:Print(("catalogue %s (%s): %d recipes, %d disenchantable, %d with a disenchant table."):format(
             ns.Data.stamp, ns.Data.source, #ns.Catalog:Records(), counts.total or 0,
             (counts.total or 0) - (counts.unknownDE or 0)))
-        ns:Print(("build %s: %d disenchantable crafts are not in this client build%s."):format(
-            tostring(ns:ClientBuild() or "?"), counts.notInGame or 0,
-            (ns:Settings().inGameOnly ~= false) and " (hidden)" or ""))
+        ns:Print(("client %s%s: %d disenchantable crafts are unreleased (not in this build, or Season of Discovery only)%s."):format(
+            tostring(ns:ClientBuild() or "?"), ns:IsSoDRealm() and " (SoD realm)" or "",
+            counts.notInGame or 0, (ns:Settings().inGameOnly ~= false) and " - hidden" or ""))
         ns:Print(("prices: %d of %d items known; %d ranked; %d profitable."):format(
             priced, reagents, counts.visible or 0, counts.profitable or 0))
     elseif command == "reset" then
@@ -1862,7 +2060,9 @@ local function HandleSlash(input)
         ns:Print(feature("TradeSkillUI", _G.C_TradeSkillUI, "GetRecipeSchematic") .. " "
             .. feature("TradeSkillRecipes", _G.C_TradeSkillUI, "GetAllRecipeIDs") .. " "
             .. feature("AuctionHouse", _G.C_AuctionHouse, "SendSearchQuery") .. " "
-            .. feature("AuctionKeys", _G.C_AuctionHouse, "MakeItemKey"))
+            .. feature("AuctionKeys", _G.C_AuctionHouse, "MakeItemKey") .. " "
+            .. feature("Seasons", _G.C_Seasons, "GetActiveSeason") .. " "
+            .. "sodRealm=" .. tostring(ns:IsSoDRealm()))
         local state = ns.Prices:State()
         ns:Print(("auction house open=%s available=%s scanning=%s (%d/%d)")
             :format(tostring(ns.Prices:IsOpen()), tostring(ns.Prices:Available()),

@@ -264,13 +264,52 @@ _G.SetMockCommodity = function(itemID, rows)
     commodity[itemID] = rows
 end
 
+-- Plain item auctions, the shape this client returns: { buyout, quantity } with
+-- the buyout already being the price of one item.  A third element is the
+-- auction id the row stands for.
+local itemAuctions = {}
+local plainItems = {}
+_G.SetMockItemAuctions = function(itemID, rows)
+    itemAuctions[itemID] = rows
+    plainItems[itemID] = true
+end
+
+-- Browse results: pages of rows, delivered one page at a time by the client.
+local browsePages = {}
+local browsePage = 0
+local browseRequests = 0
+_G.SetMockBrowse = function(pages)
+    browsePages = pages or {}
+    browsePage = 0
+    browseRequests = 0
+end
+_G.MockBrowseNext = function()
+    if browsePage < #browsePages then browsePage = browsePage + 1 end
+    return browsePages[browsePage]
+end
+_G.MockBrowseRequests = function() return browseRequests end
+
+-- What C_AuctionHouse.GetAuctionInfoByID answers for one auction.
+local auctionInfo = {}
+_G.SetMockAuctionInfo = function(auctionID, info)
+    auctionInfo[auctionID] = info
+end
+
+-- Everything the addon asked the client to buy, so the tests can check that a
+-- click really did turn into a purchase.
+local purchases = {}
+_G.MockPurchases = purchases
+
 _G.AuctionHouseFrame = NewWidget("Frame", "AuctionHouseFrame")
 _G.AuctionHouseFrame.shown = true
 
 local lastSearch
 _G.C_AuctionHouse = {
     MakeItemKey = function(itemID) return { itemID = itemID } end,
-    GetItemKeyInfo = function(key) return key and { isCommodity = true } or nil end,
+    GetItemKeyInfo = function(key)
+        if not key then return nil end
+        return { isCommodity = not plainItems[key.itemID] }
+    end,
     IsThrottledMessageSystemReady = function() return true end,
     SendSearchQuery = function(key)
         lastSearch = key and key.itemID
@@ -284,8 +323,46 @@ _G.C_AuctionHouse = {
         if not row then return nil end
         return { unitPrice = row[1], quantity = row[2] }
     end,
-    GetNumItemSearchResults = function() return 0 end,
-    GetItemSearchResultInfo = function() return nil end,
+    GetNumItemSearchResults = function(key)
+        return #(itemAuctions[key and key.itemID] or {})
+    end,
+    GetItemSearchResultInfo = function(key, index)
+        local rows = key and itemAuctions[key.itemID]
+        local row = rows and rows[index]
+        if not row then return nil end
+        return { buyoutAmount = row[1], quantity = row[2], auctionID = row[3] }
+    end,
+    GetAuctionInfoByID = function(auctionID) return auctionInfo[auctionID] end,
+    SendBrowseQuery = function(query)
+        browsePage = 1
+        browseRequests = browseRequests + 1
+        return true
+    end,
+    GetBrowseResults = function()
+        local out = {}
+        for index = 1, browsePage do
+            for _, row in ipairs(browsePages[index] or {}) do out[#out + 1] = row end
+        end
+        return out
+    end,
+    RequestMoreBrowseResults = function()
+        browseRequests = browseRequests + 1
+        return true
+    end,
+    HasFullBrowseResults = function() return browsePage >= #browsePages end,
+    StartCommoditiesPurchase = function(itemID, quantity)
+        purchases.quote = { itemID = itemID, quantity = quantity }
+        return true
+    end,
+    ConfirmCommoditiesPurchase = function(itemID, quantity)
+        purchases.confirm = { itemID = itemID, quantity = quantity }
+        return true
+    end,
+    CancelCommoditiesPurchase = function() purchases.cancelled = true end,
+    PlaceBid = function(auctionID, price)
+        purchases.bid = { auctionID = auctionID, price = price }
+        return true
+    end,
     HasFullCommoditySearchResults = function() return true end,
     HasFullItemSearchResults = function() return true end,
 }

@@ -33,6 +33,57 @@ local STATUS = {
 
 Disenchant.STATUS = STATUS
 
+-- The Arcane Salvager's buff tops up dust and essence only.  Shards and
+-- crystals are explicitly unaffected, and so are blue and purple items, so this
+-- is the whole list of materials it can add to.
+local SALVAGER_MATERIALS = {
+    [10940] = true, [11083] = true, [11137] = true, [11176] = true, [16204] = true,   -- dust
+    [10938] = true, [10939] = true, [10998] = true, [11082] = true, [11134] = true,
+    [11135] = true, [11174] = true, [11175] = true, [16202] = true, [16203] = true,   -- essence
+}
+Disenchant.SalvagerMaterials = SALVAGER_MATERIALS
+
+function Disenchant.IsSalvagerMaterial(itemID)
+    return SALVAGER_MATERIALS[tonumber(itemID) or 0] == true
+end
+
+--- Apply the Arcane Salvager buff to a green item's table estimate.
+--
+-- The buff gives the material that dropped a second roll at `salvagerBonus`
+-- (0.5 by default, a community estimate): dust gets its extra dust, essence its
+-- extra essence, shards nothing.  The addition is therefore the material *type*
+-- chance times the bonus - not a flat bonus per row, which would overcount a
+-- type that the table splits into several quantities.
+--
+-- Measured disenchants are left alone: they are what actually happened, buff
+-- included or not.
+-- @return boosted, bonus
+local function ApplySalvager(rows, quality)
+    if quality ~= QUALITY_UNCOMMON then return false, nil end
+
+    local settings = ns:Settings()
+    if settings.salvager == false then return false, nil end
+    local bonus = tonumber(settings.salvagerBonus) or 0.5
+    if bonus <= 0 then return false, nil end
+
+    local boosted = false
+    for _, row in ipairs(rows) do
+        if SALVAGER_MATERIALS[row.itemID] then
+            row.perCast = row.perCast + ((row.chance or 0) / 100) * bonus
+            row.salvager = true
+            boosted = true
+        end
+    end
+
+    if boosted then
+        table.sort(rows, function(a, b)
+            if a.perCast == b.perCast then return a.itemID < b.itemID end
+            return a.perCast > b.perCast
+        end)
+    end
+    return boosted, bonus
+end
+
 local function B(minLevel, maxLevel, rows, note, status)
     return { min = minLevel, max = maxLevel, rows = rows, note = note,
              status = status or STATUS.CORROBORATED }
@@ -424,6 +475,8 @@ function Disenchant:Estimate(itemID)
     local rows = Aggregate(bracket)
     if not rows then return nil, "empty disenchant bracket" end
 
+    local salvager, bonus = ApplySalvager(rows, quality)
+
     local total = 0
     for _, row in ipairs(rows) do total = total + row.perCast end
 
@@ -433,6 +486,8 @@ function Disenchant:Estimate(itemID)
         classID = classID,
         itemLevel = itemLevel,
         rows = rows,
+        salvager = salvager,
+        salvagerBonus = salvager and bonus or nil,
         source = "table",
         status = bracket.status or STATUS.CORROBORATED,
         samples = 0,

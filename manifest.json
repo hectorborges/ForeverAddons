@@ -294,7 +294,7 @@
     },
     {
       "author": "hecto",
-      "fileCount": 11,
+      "fileCount": 13,
       "files": [
         {
           "path": "AHBar.lua",
@@ -303,13 +303,13 @@
         },
         {
           "path": "Catalog.lua",
-          "sha256": "f71d3e1e78f6a5a44d5c1d181c03a39a29241f9cc8f1b6c1e5b902a76909db2f",
-          "size": 15412
+          "sha256": "5e0a5da11c1f680d46a904093338a9bde2d97971999f29b0f95c305a9e3319fb",
+          "size": 16389
         },
         {
           "path": "Core.lua",
-          "sha256": "658f921244b4bac73a70468e0c6bc83bcc72071591744d2ab3af4b3be3901b6e",
-          "size": 21300
+          "sha256": "0afb22868b3a22cab3e938dc0bd9c3012386f40f9afd597b9312b9d0ce6a9c0f",
+          "size": 23789
         },
         {
           "path": "Data.lua",
@@ -318,55 +318,65 @@
         },
         {
           "path": "Disenchant.lua",
-          "sha256": "63e4cc9bf3a8888b41b4bc1f37513b63ce374e6175e28b69e3ebdf20106064f8",
-          "size": 24441
+          "sha256": "2d046028a623e3ca0860ef0ada5a88414b717f1f306c34ce6387517a58285206",
+          "size": 26618
+        },
+        {
+          "path": "FastScan.lua",
+          "sha256": "17ee6413dab08fc8adbe31d24974ab385e16d41ebdfba2da1f204f999b7de702",
+          "size": 19751
         },
         {
           "path": "Model.lua",
-          "sha256": "249868d06978de25f63653d5ef2da11d73e2508feb5af47ad02cffa8e5d72aa3",
-          "size": 14951
+          "sha256": "0ad4e99af14cfe487ad59304314927042f60b9dcbe85cbc513af17cdd3cb06bb",
+          "size": 15397
         },
         {
           "path": "Prices.lua",
-          "sha256": "f39b716d108696d65220932a33e684c3f47cb4a3b68255402c052fa4f408d24c",
-          "size": 23347
+          "sha256": "255f4196fcac479afb35ff5a5191b1544dd5d4182269eba38538c3e018c4f359",
+          "size": 25437
+        },
+        {
+          "path": "Purchase.lua",
+          "sha256": "5adda6925df0786ec3aa3e7d1fec7304bb53ea67e530b45526911da080e54b36",
+          "size": 17823
         },
         {
           "path": "README.md",
-          "sha256": "4df987fb54d2c92b707881ea1297039a7d6c070a62c101cdfd9f903aedcc3d19",
-          "size": 15853
+          "sha256": "e98a83fdd5c8eb22a3d518306c86607b41936f7acb5ca9c67d84a2df01965808",
+          "size": 21600
         },
         {
           "path": "SalvageDeals.toc",
-          "sha256": "712fd7823a5a9152e80aa3e1d476c00a14e3eb0e026f5c5ec004d9469eb42f77",
-          "size": 506
+          "sha256": "3c33e32826ed61355594c014131a02c5f94377602827d71f1354de7fa081eeeb",
+          "size": 532
         },
         {
           "path": "Theme.lua",
-          "sha256": "1f80d1d19619830035414dff126ce796f8104634d8ef942a5b858bc4c4f19fd2",
-          "size": 16577
+          "sha256": "88b06642b4a3a70a9b80ebdbdfdcda4ac149f3cfdf65f6af4e7d5afcaa91e93e",
+          "size": 19443
         },
         {
           "path": "UI.lua",
-          "sha256": "189eec00697a63948bd73d80fddcb410cf29cbacb3cd9f887b7ddbebf8f5107c",
-          "size": 75744
+          "sha256": "578e3a4e0ecd2648d0e5650832f1c1d45eac409e9fb069aa277e20fdae2b80cb",
+          "size": 86560
         }
       ],
       "folder": "SalvageDeals",
       "gameType": "forever",
-      "hash": "7cc70998713feae5112e52611296abaa41e0b794b9b0f739c1394fa3fb415c71",
+      "hash": "7ac83a72318fcd3b98a423cc37b62a64c61a338eb3a6132e9ae6741b82994489",
       "icon": "Interface\\Icons\\Trade_Enchanting",
       "id": "SalvageDeals",
       "interface": 16001,
       "notes": "Ranks every craftable weapon and armour by what its disenchant materials actually sell for at the auction house. Craft it, break it, sell what falls out.",
       "savedVariables": "SalvageDealsDB",
-      "size": 572508,
+      "size": 637716,
       "title": "Salvage Deals",
-      "version": "1.1.0"
+      "version": "1.4.0"
     }
   ],
   "branch": "main",
-  "generated": "2026-12-09T22:02:01Z",
+  "generated": "2026-12-12T00:41:41Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",

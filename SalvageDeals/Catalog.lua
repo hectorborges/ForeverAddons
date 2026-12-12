@@ -28,6 +28,10 @@ local reagentUse = {}            -- itemID -> how many candidates need it
 local reagentList = {}           -- sorted array of itemIDs
 local built = false
 
+-- The feed files every Season of Discovery recipe under this category, and the
+-- client ships those items even though a Forever realm never releases them.
+local SOD_CATEGORY = "SEASON OF DISCOVERY"
+
 local verifyQueue = {}
 local verifyProfession = nil
 local verifiedAt = {}            -- profession name -> GetTime() of last scan
@@ -61,18 +65,22 @@ local function FromData(recipeID, entry)
     end
     if #reagents == 0 then return nil end
 
+    local category = CategoryName(catIndex)
     return {
         recipeID = recipeID,
         itemID = outputItemID,
         made = made or 1,
         profession = ProfessionName(profIndex),
-        category = CategoryName(catIndex),
+        category = category,
         reagents = reagents,
         source = "data",
         learned = nil,
         -- 0 means the recipe is not in this client build (a Season of Discovery
         -- recipe the server never took, or one a patch removed).
         available = entry[6] ~= 0,
+        -- Even a recipe the client ships is not a deal when the realm does not
+        -- run the season it belongs to.
+        sodOnly = category == SOD_CATEGORY,
     }
 end
 
@@ -99,12 +107,13 @@ local function FromClient(recipeID, entry)
     end
     if #reagents == 0 then return nil end
 
+    local category = ns.IsText(entry.cat) and entry.cat or "Misc"
     return {
         recipeID = recipeID,
         itemID = outputItemID,
         made = tonumber(entry.made) or 1,
         profession = ns.IsText(entry.prof) and entry.prof or "Other",
-        category = ns.IsText(entry.cat) and entry.cat or "Misc",
+        category = category,
         reagents = reagents,
         source = "client",
         learned = entry.learned,
@@ -112,6 +121,9 @@ local function FromClient(recipeID, entry)
         -- The client just showed us the recipe, so it is in this build, whatever
         -- the bundled catalogue thought.
         available = true,
+        -- The client schema has no category, but a read replaces a bundled row
+        -- and the a reader keeps the bundled category, so this survives.
+        sodOnly = category == SOD_CATEGORY,
     }
 end
 
@@ -202,13 +214,16 @@ function Catalog:Build()
     end)
 
     -- How many disenchantable recipes need each reagent: the pricing order.
-    -- Recipes that are not in this build are left out while the "in the game
-    -- only" filter is on, so a scan never spends searches on their materials.
+    -- Unreleased recipes are left out while the "released only" filter is on, so
+    -- a scan never spends searches on their materials.
     local priceUnavailable = settings.inGameOnly == false
+    local sodRealm = ns:IsSoDRealm()
     for _, record in ipairs(ordered) do
         local item = ns:Item(record.itemID)
         local counts = priceUnavailable
-            or (record.available ~= false and (not item or item.clientKnown ~= false))
+            or (record.available ~= false
+                and (not record.sodOnly or sodRealm)
+                and (not item or item.clientKnown ~= false))
         -- Vendor flips need their reagents priced as much as salvage does.
         if counts and item and (ns.IsDisenchantable(item) or (item.vendorSell or 0) > 0) then
             for _, slot in ipairs(record.reagents) do
@@ -373,15 +388,20 @@ local function FlushVerify()
         local itemID, made, reagents, learned = ReadSchematic(recipeID)
         if itemID then
             local previous = records[recipeID]
+            local category = (previous and previous.category) or "Misc"
             local record = {
                 recipeID = recipeID,
                 itemID = itemID,
                 made = made,
                 profession = (profession ~= "Other" and profession) or (previous and previous.profession) or "Other",
-                category = (previous and previous.category) or "Misc",
+                category = category,
                 reagents = reagents,
                 source = "client",
                 learned = learned,
+                -- A recipe the client shows is in this build; whether it is
+                -- released still depends on the realm's season.
+                available = true,
+                sodOnly = category == SOD_CATEGORY,
             }
             database[recipeID] = SerializeForDB(record)
             records[recipeID] = record

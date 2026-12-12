@@ -465,3 +465,82 @@ function Theme.Icon(parent, size, itemID)
     end
     return holder
 end
+
+--- A tick box with a label, for settings that are a plain yes/no.
+--
+-- Drawn out of textures rather than borrowed from a template, for the same
+-- reason as the rest of the window: the tick texture is the only client asset
+-- involved, and it has shipped in every build this addon runs on.
+function Theme.Check(parent, text, width)
+    local check = CreateFrame("Button", nil, parent)
+    check:SetSize(width or 160, 18)
+
+    local box = check:CreateTexture(nil, "BACKGROUND")
+    box:SetSize(12, 12)
+    box:SetPoint("LEFT", 0, 0)
+    box:SetColorTexture(0.055, 0.048, 0.037, 0.95)
+
+    -- A hairline border, four thin textures: no template, no edgeSize guess.
+    local edges = {}
+    for index = 1, 4 do
+        local edge = check:CreateTexture(nil, "BORDER")
+        if index == 1 or index == 2 then
+            edge:SetHeight(1)
+            edge:SetPoint(index == 1 and "TOPLEFT" or "TOPRIGHT", box, index == 1 and "TOPLEFT" or "TOPRIGHT", 0, 1)
+        else
+            edge:SetWidth(1)
+            edge:SetPoint(index == 3 and "TOPLEFT" or "TOPRIGHT", box, index == 3 and "TOPLEFT" or "TOPRIGHT", index == 3 and -1 or 1, 0)
+        end
+        edge:SetColorTexture(Theme.RGBA(C.borderSoft, 0.9))
+        edges[index] = edge
+    end
+    local bottom = check:CreateTexture(nil, "BORDER")
+    bottom:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, -1)
+    bottom:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, -1)
+    bottom:SetHeight(1)
+    bottom:SetColorTexture(Theme.RGBA(C.borderSoft, 0.9))
+
+    local tick = check:CreateTexture(nil, "OVERLAY")
+    tick:SetSize(12, 12)
+    tick:SetPoint("CENTER", box, "CENTER", 0, 0)
+    tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    tick:SetVertexColor(Theme.RGBA(C.goldBright))
+    tick:Hide()
+
+    local label = check:CreateFontString(nil, "OVERLAY", FONT_BODY)
+    label:SetPoint("LEFT", box, "RIGHT", 7, 0)
+    label:SetText(text or "")
+    label:SetTextColor(Theme.RGBA(C.textDim))
+    check.label = label
+    check.tick = tick
+    check.box = box
+
+    function check:SetLabel(value)
+        self.label:SetText(value or "")
+    end
+
+    function check:SetChecked(checked)
+        self.checked = not not checked
+        self.tick:SetShown(self.checked)
+        self.label:SetTextColor(Theme.RGBA(self.checked and C.text or C.textDim))
+    end
+
+    function check:GetChecked()
+        return self.checked and true or false
+    end
+
+    check:SetScript("OnClick", function(self)
+        self:SetChecked(not self.checked)
+        if self.onToggle then self.onToggle(self.checked) end
+    end)
+    check:SetScript("OnEnter", function(self)
+        if self.onTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            self.onTooltip(GameTooltip)
+            GameTooltip:Show()
+        end
+    end)
+    check:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    return check
+end

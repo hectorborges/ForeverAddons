@@ -11,6 +11,14 @@ kept in SavedVariables so a reload does not blind the window.
 The search engine follows the same rules the Auction House itself enforces:
 ~80 searches a minute, one outstanding query, a retry when a query is dropped,
 and "request more" for a paginated result set.
+
+Commodities and plain item auctions are both read as unit prices.  This client
+reports an item auction's buyout as the price of one item plus how many are on
+offer at that price; a stack of 20 x Ornate Spyglass at 38s each is "20
+available, 38s", not "38s for the stack".  Dividing the buyout by the quantity
+made every stackable item several times too cheap (see parseItemAuctions), and
+the price book is versioned so records written before that was fixed are thrown
+away instead of ranking deals.
 ---------------------------------------------------------------------------]]--
 
 local ADDON, ns = ...
@@ -247,6 +255,10 @@ local function BuildLadder(entries, listings, units, cost)
     }
 end
 
+-- The browse scan builds its records with the same ladder code, so a price
+-- looks the same whichever way it was read.
+Prices.BuildLadder = BuildLadder
+
 local function parseCommodities(itemID, source)
     local ah = api()
     local count = ns.Safe(ah.GetNumCommoditySearchResults, itemID) or 0
@@ -284,11 +296,21 @@ local function parseItemAuctions(itemKey, itemID, source)
         if result and not result.containsOwnerItem and not result.containsAccountItem then
             local quantity = result.quantity or 0
             local buyout = result.buyoutAmount or 0
-            if quantity > 0 and buyout > 0 then
-                local unit = buyout / quantity
+            -- Item results on this client are already unit-priced: `buyoutAmount`
+            -- is what one item costs and `quantity` is how many are on offer at
+            -- that price.  Reading the buyout as a stack total and dividing by
+            -- the quantity is what turned a stack of 83 Copper Rods (28c each,
+            -- and any vendor pays 24c) into 0.34c each, and a 20 x Ornate
+            -- Spyglass listing at 38s each into 1s 90c - which is how a recipe
+            -- that costs 70s came out at 33s and looked profitable.  A vendor
+            -- price is a hard floor on what a listing can ask, so when the two
+            -- readings disagree the per-unit one is the honest one.
+            local unit = tonumber(result.unitPrice)
+            if not unit or unit <= 0 then unit = buyout end
+            if quantity > 0 and unit > 0 then
                 listings = listings + 1
                 units = units + quantity
-                cost = cost + buyout
+                cost = cost + unit * quantity
                 entries[#entries + 1] = { price = unit, qty = quantity }
             end
         end
@@ -317,6 +339,9 @@ local function fireState()
 end
 
 function Prices:State()
+    if ns.FastScan and ns.FastScan:IsRunning() then
+        return ns.FastScan:State()
+    end
     return {
         running = scan.running,
         total = scan.total,
@@ -329,7 +354,7 @@ function Prices:State()
 end
 
 function Prices:IsScanning()
-    return scan.running
+    return scan.running or (ns.FastScan ~= nil and ns.FastScan:IsRunning())
 end
 
 local function finish(reason)
@@ -577,6 +602,7 @@ function Prices:Enqueue(itemIDs, mode)
 end
 
 function Prices:Cancel()
+    if ns.FastScan and ns.FastScan:Cancel() then return true end
     if not scan.running then return false end
     scan.cancelled = true
     finish("cancelled")
@@ -587,6 +613,15 @@ end
 --- cost), then the disenchant materials that are not already materials.
 function Prices:ScanAll(onlyMissing)
     local ids = ns.Catalog:PricePlan(onlyMissing)
+
+    -- A browse pass prices everything at once, but it costs a fixed sweep of
+    -- the auction house: worth it for a full book, not for a handful of stale
+    -- items (and not twice in a row when the point is to fill in gaps).
+    local fast = ns.FastScan
+    if fast and fast:Available() and ns:Settings().fastScan ~= false
+        and #ids >= 60 and not fast:RecentlyBrowsed() then
+        if fast:Start(ids) then return true end
+    end
     return self:Enqueue(ids, "replace")
 end
 
