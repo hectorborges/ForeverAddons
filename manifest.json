@@ -133,6 +133,198 @@
       "version": "1.27.0"
     },
     {
+      "author": "BreakBB",
+      "fileCount": 35,
+      "files": [
+        {
+          "path": "API.lua",
+          "sha256": "6d721e267aa63e2c0cdd748089e0cbe3496065460d844c3ee9811cfcc3608304",
+          "size": 1184
+        },
+        {
+          "path": "AddDisenchantInfo.lua",
+          "sha256": "4476e8773eb51939e6e7e411e2436cfbe35644d12b364bb60c7cc77d1ce306a9",
+          "size": 6702
+        },
+        {
+          "path": "AddMaterialInfo.lua",
+          "sha256": "a5e6dc9e76ee856182651337f751bccd401471c86d333b3e9c1aa1302ef19a34",
+          "size": 1972
+        },
+        {
+          "path": "AuctionatorShoppingList.lua",
+          "sha256": "8f56502500e1f2820fa0ed05abe053248d8b9cbfb0dcb67dc74ff0e634c48de6",
+          "size": 2255
+        },
+        {
+          "path": "DisenchantBuddy.lua",
+          "sha256": "958d0831d49e2923465bfc503c7c781229cef929aaba12b37d153f40d04d43b9",
+          "size": 3054
+        },
+        {
+          "path": "DisenchantBuddy.toc",
+          "sha256": "7e87667ef86526bb20a595c0a3d3465d2d1f680266ce0be832ef2dfb2566a8a2",
+          "size": 1112
+        },
+        {
+          "path": "DisenchantBuddy_Forever.toc",
+          "sha256": "7e87667ef86526bb20a595c0a3d3465d2d1f680266ce0be832ef2dfb2566a8a2",
+          "size": 1112
+        },
+        {
+          "path": "DisenchantBuddy_Mists.toc",
+          "sha256": "efe369ebe2fb70a6bc390d193d82340da4e3707f281882d5a071fef5a891102b",
+          "size": 1088
+        },
+        {
+          "path": "DisenchantBuddy_TBC.toc",
+          "sha256": "fe20bfc59b7676f212cdda4a0d86bef68c014982181b4921f8a78cbd81b00301",
+          "size": 1081
+        },
+        {
+          "path": "DisenchantBuddy_Vanilla.toc",
+          "sha256": "32ce9bb89448600553b9d4b8e87fe3194ac68fb84696c32d02a00dc150bbe958",
+          "size": 1081
+        },
+        {
+          "path": "DisenchantBuddy_Wrath.toc",
+          "sha256": "370bf20551971bae6f1c63022381e32718a9d5a4b71b76095333a80b5e68b7a9",
+          "size": 1081
+        },
+        {
+          "path": "DisenchantResults/Epic.lua",
+          "sha256": "8718830cd1ee455223f6bc814ded757e581453335686392507b4403113b708a7",
+          "size": 2116
+        },
+        {
+          "path": "DisenchantResults/Rare.lua",
+          "sha256": "3720f8d673300721c01632dfce539cc11ef8fb21fd93d40ceabadbe25a806f0b",
+          "size": 3288
+        },
+        {
+          "path": "DisenchantResults/Uncommon.lua",
+          "sha256": "726f0d010f2e9787a851a75d4ffcf7c1bfb4aeb19d52e4cfe7f9e4a6dd3338df",
+          "size": 15727
+        },
+        {
+          "path": "FOREVER.md",
+          "sha256": "1fa2af958dbcbe2f45ad54d97b230cd7b2d1de019863f7c14d905748c8be78f0",
+          "size": 593
+        },
+        {
+          "path": "GameVersions.lua",
+          "sha256": "f744b94ca3c74fb5244d0781fa651be15fbc8c61d36247973585106dbb36e4fd",
+          "size": 1248
+        },
+        {
+          "path": "GetTooltipLineData.lua",
+          "sha256": "ca747ca4d045579fa81971233649c9673c0c1b9eb87942fb9438b801ea61344f",
+          "size": 1551
+        },
+        {
+          "path": "LICENSE.md",
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "size": 35149
+        },
+        {
+          "path": "Locales/Locales.xml",
+          "sha256": "974502ec1d92a5b5feaedd01470626234d333444d4f6ad4276adf18bf5d3fc03",
+          "size": 353
+        },
+        {
+          "path": "Locales/deDE.lua",
+          "sha256": "d7b3d96370e290ecc4b6479eac7c9ab8eff8f44fa1306c386e0a436f547f6bd0",
+          "size": 1960
+        },
+        {
+          "path": "Locales/enUS.lua",
+          "sha256": "07d0139ea544dba287dba96147317bceeee04ab40183e784cedb2c082085b434",
+          "size": 1790
+        },
+        {
+          "path": "Locales/esES.lua",
+          "sha256": "d255b1da4d16551c690a5fdc9070531554df211fbfc6cd172246d3cf82dea21e",
+          "size": 2001
+        },
+        {
+          "path": "Locales/frFR.lua",
+          "sha256": "14bd519c647a8958cc97ad7eced1bf723259b201c2ff13cd6ca17d9f41ad0676",
+          "size": 1975
+        },
+        {
+          "path": "Locales/koKR.lua",
+          "sha256": "e63692992c556f4987c74dc806c8cca7d30f602abfd504f6cc93adde3b43c4f8",
+          "size": 1906
+        },
+        {
+          "path": "Locales/ptBR.lua",
+          "sha256": "b79d5e2f80d855bca9435e91110fb3030559e1f128c4d2a7c0ba398888177f68",
+          "size": 1903
+        },
+        {
+          "path": "Locales/ruRU.lua",
+          "sha256": "07ed670142855c7541cddafb42c49245122bc94f24dcc6cc14425da53f5493ba",
+          "size": 2473
+        },
+        {
+          "path": "Locales/zhCN.lua",
+          "sha256": "0a9e34ce427ade783c76787d2938e98ffce0e056716a0df92b88c2a7db628f99",
+          "size": 1703
+        },
+        {
+          "path": "Locales/zhTW.lua",
+          "sha256": "fef32bab6d0eef10c475e2258afeab872214ded502801d4107290dc3ec8f4742",
+          "size": 1703
+        },
+        {
+          "path": "MaterialSources.lua",
+          "sha256": "af3c427ac8935b56c0a76485cd7287a65751402450576499a075d9023a503f27",
+          "size": 3916
+        },
+        {
+          "path": "Materials.lua",
+          "sha256": "e17c6b53b284f0d33bc1ed9df7ecca8f0724aaa3b855212caf00d024b4e4e47e",
+          "size": 2642
+        },
+        {
+          "path": "MaterialsOverview.lua",
+          "sha256": "36e3001a60d15a3b925e5402103143519310f192a1a526a9e2f35331003ad702",
+          "size": 10550
+        },
+        {
+          "path": "PriceSources.lua",
+          "sha256": "65e7e1c61c09f4d9a4be0359dbe56184477b051bf0b6a623acc1a5d47e3aea85",
+          "size": 2318
+        },
+        {
+          "path": "Settings.lua",
+          "sha256": "a2f841c73e4694e595570acad6ca04a4a64b0c5ef3e17668f549af08070cb898",
+          "size": 3804
+        },
+        {
+          "path": "SlashCommands.lua",
+          "sha256": "f2819e8fd50822308e4fe4adf8deb706103ebfedf258b203ba71da2d665bdfb8",
+          "size": 499
+        },
+        {
+          "path": "logo.png",
+          "sha256": "0da32aef98026613127c114b2b146a51e8c6b222bfd6d36560ac273658254619",
+          "size": 1705813
+        }
+      ],
+      "folder": "DisenchantBuddy",
+      "gameType": "",
+      "hash": "58321bde2fe965478714fe272cee14ff154e1f5c4a522ac02f458b353f820d50",
+      "icon": "Interface\\AddOns\\DisenchantBuddy\\logo.png",
+      "id": "DisenchantBuddy",
+      "interface": 16001,
+      "notes": "Disenchant results, Arcane Salvager estimates and net auction value on item tooltips.",
+      "savedVariables": "DisenchantBuddy_Profile",
+      "size": 1828703,
+      "title": "Disenchant Buddy v2.10.1 (Forever)",
+      "version": "2.10.1"
+    },
+    {
       "author": "Antigravity",
       "fileCount": 2,
       "files": [
@@ -557,7 +749,7 @@
     }
   ],
   "branch": "main",
-  "generated": "2026-12-16T02:58:40Z",
+  "generated": "2026-12-16T03:12:09Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",
