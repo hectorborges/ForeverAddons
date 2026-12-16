@@ -96,6 +96,7 @@ near(select(1, Vendor:UnitPrice(4304)), 250, "and is priced from that vendor")
 --------------------------------------------------------------------------------
 
 assert(loadfile("Price.lua"))("CraftPlan", ns)
+assert(loadfile("Market.lua"))("CraftPlan", ns)
 local Price = ns.Price
 ns.Auction = {
     IsOpen = function() return true end,
@@ -131,7 +132,6 @@ eq(Vendor:Learn(), 1, "only a gold-only bundle can set a price")
 eq(Vendor:UnitPrice(4291), 5, "unit price from a modern bundle")
 eq(Price:CostFor(4291, 7), 50, "checkout includes the second bundle")
 eq(Price:CostFor(4291, 7, true), 2100, "an auction purchase uses its own auction book")
-assert(loadfile("Market.lua"))("CraftPlan", ns)
 assert(loadfile("Profit.lua"))("CraftPlan", ns)
 function ns:ItemName(id) return tostring(id) end
 ns.Bill = { Build = function(_, id, n)

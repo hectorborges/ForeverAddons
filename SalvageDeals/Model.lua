@@ -25,6 +25,18 @@ Model.rows = {}
 Model.visibleRows = {}
 Model.stats = {}
 
+-- Discovery has its own temporary controls. Never write its broad view back
+-- to the saved search, profession, buying limits or normal sort order.
+function Model:ResetDiscovery()
+    self.discovery = {search="", kind="", sort="gph", desc=true}
+end
+Model:ResetDiscovery()
+
+function Model:ListControls()
+    local settings = ns:Settings()
+    return settings.view == "discover" and self.discovery or settings
+end
+
 local function lower(text)
     if not ns.IsText(text) then return "" end
     return text:lower()
@@ -39,11 +51,20 @@ end
 local function SlotCost(slot, depth)
     local bestCost, bestID, bestMeta
     for _, itemID in ipairs(slot.ids) do
-        local cost, filled, average, thin = depth(itemID, slot.count)
+        local cost, filled, average, thin, vendor, estimated = depth(itemID, slot.count)
+        local book = not vendor and ns.Prices:Get(itemID)
+        local summary = book and book.summary and slot.count > 1
+        -- Use a lower bound only for discovering candidates. The list labels
+        -- these for verification and the buyer requires a real ladder.
+        if not cost and summary and book.low then
+            cost, filled, average, thin = book.low * slot.count, 1, book.low, false
+        end
         if cost then
             local missing = math.max(0, slot.count - (filled or 0))
             local meta = { complete = missing == 0, missing = missing, thin = thin or false,
-                           average = average }
+                           short = missing > 0 and (not summary or (book.units and book.units < slot.count)),
+                           average = average, vendor = vendor, estimated = estimated,
+                           summary = summary }
             -- A cheap extrapolation cannot beat a quote we can actually fill.
             if not bestCost or (meta.complete and not bestMeta.complete)
                 or (meta.complete == bestMeta.complete and cost < bestCost) then
@@ -57,6 +78,28 @@ end
 --------------------------------------------------------------------------------
 -- One row
 --------------------------------------------------------------------------------
+
+function Model.GoldPerHour(profit, seconds, count)
+    if not profit or not seconds or seconds <= 0 or (count and count <= 0) then return end
+    return profit * 3600 / (seconds * (count or 1)) / 10000
+end
+
+-- Only discovery may show a distinct, optimistic browse estimate. It must
+-- never grant a complete cost, usable depth or a verified purchase.
+local function Rank(row, view)
+    if row.profit and row.margin then
+        row.best = row.profit * math.abs(row.margin)
+    end
+    if not row.profit or (view ~= "vendor" and row.flags.dePartial) then return end
+    local settings = ns:Settings()
+    if not row.costComplete and (settings.view ~= "discover" or not row.flags.summary or row.flags.short) then return end
+    local seconds = row.kind == "buy" and settings.buySeconds or settings.craftSeconds
+    if view ~= "vendor" then seconds = seconds + row.made * settings.deSeconds end
+    if seconds <= 0 then return end
+    row.seconds = seconds
+    local rate = Model.GoldPerHour(row.profit, seconds)
+    if row.costComplete then row.gph = rate else row.previewGph = rate end
+end
 
 --- One recipe, scored both ways.  `view` decides which profit becomes the
 --- row's headline number so filters and sorting never mix the two.
@@ -111,12 +154,13 @@ local function RowFor(record, depth, priceOf, cut, view)
             cost = cost + slotCost
             missingUnits = missingUnits + (meta and meta.missing or 0)
             thin = thin or (meta and meta.thin) or false
-            local age = ns.Prices:Age(chosenID) or 0
+            local age = not meta.vendor and ns.Prices:Age(chosenID) or 0
             if age > oldest then oldest = age end
-            local book = ns.Prices:Get(chosenID)
-            if slot.count > 1 and book and book.summary then row.flags.summary = true end
+            if meta.summary then row.flags.summary = true end
+            if meta.short then row.flags.short = true end
             row.reagentLines[#row.reagentLines + 1] = {
                 itemID = chosenID,
+                vendor = meta.vendor, estimated = meta.estimated,
                 count = slot.count,
                 cost = slotCost,
                 unit = slotCost / math.max(1, slot.count),
@@ -223,7 +267,7 @@ local function RowFor(record, depth, priceOf, cut, view)
     -- Stop price: the same ceiling held to the margin floor the player set, so
     -- buying at it still earns that floor and buying over it does not.
     -- margin = value / cost - 1, so cost = value / (1 + floor).
-    row.marginFloor = tonumber(ns:Settings().minMargin) or 0
+    row.marginFloor = ns.Plan:Limits()
     if row.buyLimit and row.buyLimit > 0 then
         -- The stop price for buying one item: its own value, held to the floor.
         row.stopPrice = row.buyLimit / (1 + math.max(0, row.marginFloor))
@@ -233,11 +277,7 @@ local function RowFor(record, depth, priceOf, cut, view)
         row.buyLimit = math.floor(row.buyLimit + 1e-7)
     end
 
-    -- Both at once: gold earned times the return on the gold it ties up.  The
-    -- score is only meaningful relative to the other rows; the window scales it.
-    if row.profit and row.margin then
-        row.best = row.profit * math.abs(row.margin)
-    end
+    Rank(row, view)
 
     -- Confidence dot ------------------------------------------------------
     if row.flags.unpriced then
@@ -319,6 +359,11 @@ local function BuyRow(craft, depth, priceOf, cut, view)
     }
     if craft.flags.noDE then row.flags.noDE = true end
     if craft.flags.dePartial then row.flags.dePartial = true end
+    -- A minimum is useful for discovering one flip, never for sizing a batch.
+    local book = ns.Prices:Get(itemID)
+    if book and (book.summary or book.source == "browse" or book.complete == false) then
+        row.flags.verifyBuy = true
+    end
     if row.thin then row.flags.thin = true end
     if (row.priceAge or 0) > STALE then row.flags.old = true end
 
@@ -342,17 +387,15 @@ local function BuyRow(craft, depth, priceOf, cut, view)
     -- price that still leaves the margin floor the player asked for.
     row.breakEven = row.value and math.floor(row.value + 1e-7)
     row.buyLimit = row.breakEven
-    row.marginFloor = tonumber(ns:Settings().minMargin) or 0
+    row.marginFloor = ns.Plan:Limits()
     if row.breakEven and row.breakEven > 0 then
-        row.stopPrice = row.breakEven / (1 + math.max(0, row.marginFloor))
+        row.stopPrice = row.value / (1 + math.max(0, row.marginFloor))
         row.affordUnits, row.affordCost = ns.Prices:Affordable(itemID, row.stopPrice)
     end
-    if row.profit and row.margin then
-        row.best = row.profit * math.abs(row.margin)
-    end
+    Rank(row, view)
 
     row.confidence = 3
-    if row.flags.thin or row.flags.old then row.confidence = 2 end
+    if row.flags.thin or row.flags.old or row.flags.verifyBuy then row.confidence = 2 end
     if view ~= "vendor" and (row.flags.dePartial or row.flags.noDE) then row.confidence = 2 end
     if view ~= "vendor" and row.deEstimate and row.deEstimate.status == "conflict" then row.confidence = 2 end
     if (row.priceAge or 0) > FRESH and row.confidence > 2 then row.confidence = 2 end
@@ -401,6 +444,11 @@ local SORTS = {
         if ba == bb then return (a.profit or 0) > (b.profit or 0) end
         return ba > bb
     end,
+    gph = function(a, b)
+        local x, y = a.gph or a.previewGph, b.gph or b.previewGph
+        if x == y then return a.key < b.key end
+        return (x or -math.huge) > (y or -math.huge)
+    end,
     kind = function(a, b)
         local ka, kb = a.kind or "craft", b.kind or "craft"
         if ka == kb then return a.name < b.name end
@@ -408,14 +456,15 @@ local SORTS = {
     end,
 }
 
-Model.SortKeys = { "profit", "margin", "best", "value", "cost", "floor", "itemlevel", "name", "kind" }
+Model.SortKeys = { "profit", "margin", "best", "gph", "value", "cost", "floor", "itemlevel", "name", "kind" }
 
 function Model:SortLabel(key)
     return ({
         profit = "Profit",
         margin = "Margin",
         best = "Best (profit x margin)",
-        value = "DE value",
+        gph = "Gold per hour",
+        value = "DE net",
         cost = "Cost",
         floor = "Vendor floor",
         itemlevel = "iLvl",
@@ -440,8 +489,24 @@ local function Haystack(row)
     return row.haystack
 end
 
+local function DiscoveryIssue(row, controls)
+    if not row.deEligible then return "Cannot disenchant this item" end
+    if row.kind == "craft" and row.inGame == false then return "Recipe unavailable on this realm" end
+    if row.flags.unpriced then return "Missing input prices" end
+    if row.flags.noDE then return "No disenchant estimate" end
+    if not row.profit or row.profit <= 0 then
+        return row.flags.dePartial and "Missing disenchant prices" or "No positive net profit"
+    end
+    if not controls then return end
+    if controls.kind ~= "" and row.kind ~= controls.kind then return "Select All deals to see both routes" end
+    if controls.search ~= "" and not Haystack(row):find(lower(controls.search),1,true) then
+        return "Clear the Discovery search"
+    end
+end
+
 local function PassesFilter(row, settings)
     if not row.viewEligible then return false end
+    if settings.view == "discover" then return not DiscoveryIssue(row, Model.discovery) end
     -- A craft the client cannot make is not a deal, whatever it would be worth.
     -- Buying the item is not a craft at all: the item either exists on the
     -- auction house or it does not.
@@ -462,7 +527,7 @@ local function PassesFilter(row, settings)
 
     -- The margin floor: a craft that earns 2% on its materials is not a deal,
     -- it is a rounding error with deposit risk.
-    local minMargin = tonumber(settings.minMargin) or 0
+    local minMargin = ns.Plan:Limits(settings)
     if minMargin > 0 then
         if not row.margin or row.margin < minMargin then return false end
     end
@@ -486,6 +551,7 @@ function Model.WhyExcluded(row, settings)
     if not row then
         return { "the row was not built at all" }
     end
+    if settings.view == "discover" then return {DiscoveryIssue(row, Model.discovery)} end
 
     local buying = row.kind == "buy"
     if not row.viewEligible then
@@ -528,7 +594,7 @@ function Model.WhyExcluded(row, settings)
         reasons[#reasons + 1] = ("not profitable at these prices (%s)"):format(
             row.profit and ns.MoneySigned(row.profit) or "no profit")
     end
-    local minMargin = tonumber(settings.minMargin) or 0
+    local minMargin = ns.Plan:Limits(settings)
     if minMargin > 0 and (not row.margin or row.margin < minMargin) then
         reasons[#reasons + 1] = ("margin %s is under the %s floor"):format(
             row.margin and ns.Percent(row.margin) or "?", ns.Percent(minMargin))
@@ -544,87 +610,244 @@ function Model.WhyExcluded(row, settings)
     return reasons
 end
 
-function Model:Rebuild()
+--------------------------------------------------------------------------------
+-- The pass itself
+--
+-- One pass asks the client about every recipe's item and reagents, which is
+-- hundreds of milliseconds of work and a few thousand fresh tables.  Done in
+-- one go - which is what the addon used to do, from a timer callback - that is
+-- enough for the client's "script ran too long" watchdog, and a dungeon streams
+-- item data in (loot, other players' gear, the item cache filling up), so the
+-- pass kept being requested again.  Hence the error, over and over, in combat.
+--
+-- The pass is sliced now: a few milliseconds of work per frame, with the old
+-- tables left in place until the new ones are ready.  Model:Rebuild() is still
+-- the synchronous whole pass, for the tests and for anything that needs the
+-- answer this instant.
+--------------------------------------------------------------------------------
+
+local STEP_SECONDS = 0.005          -- one slice, out of combat
+local STEP_SECONDS_COMBAT = 0.002   -- ...and in combat, where frames are dear
+local MIN_RECORDS_PER_STEP = 20
+-- A cap as well as a budget: if the clock is coarse (or missing) the slice must
+-- still be a small, fixed part of the catalogue.
+local MAX_RECORDS_PER_STEP = 250
+
+--- Milliseconds on a monotonic clock.  GetTime() only moves between frames on
+--- some clients, which would make every slice look like it cost nothing.
+local function Clock()
+    local profiler = _G.debugprofilestop
+    if type(profiler) == "function" then
+        local value = profiler()
+        if type(value) == "number" then return value end
+    end
+    local now = _G.GetTime and _G.GetTime()
+    return (type(now) == "number") and (now * 1000) or 0
+end
+
+local function InCombat()
+    local api = _G.InCombatLockdown
+    if type(api) ~= "function" then return false end
+    local ok, value = pcall(api)
+    return ok and value == true
+end
+
+local Build = {}
+Build.__index = Build
+
+function Build.New()
     local settings = ns:Settings()
-    local view = (settings.view == "vendor") and "vendor" or "salvage"
-    local cut = settings.cut or ns.DEFAULT_CUT
-    local depth = function(itemID, count) return ns.Prices:Depth(itemID, count) end
-    local priceOf = function(itemID) return ns.Prices:Unit(itemID) end
+    local _, _, per, total = ns.Plan:Limits(settings)
+    return setmetatable({
+        settings = settings,
+        discovery = settings.view == "discover" and {buy=0,craft=0,limited=0,preview=0,missing=0},
+        per = per, total = total,
+        view = (settings.view == "vendor") and "vendor" or "salvage",
+        cut = settings.cut or ns.DEFAULT_CUT,
+        records = (ns.Catalog and ns.Catalog:Records()) or {},
+        -- Closed over once per pass instead of once per row.
+        depth = function(itemID, count) return ns.Prices:Input(itemID, count) end,
+        priceOf = function(itemID) return ns.Prices:Unit(itemID) end,
+        index = 0,
+        rows = {}, visible = {}, allRows = {}, byRecipe = {}, byKey = {}, seenBuy = {},
+        priced = 0, unknownDE = 0, noPrice = 0,
+        profitable = 0, capital = 0, notInGame = 0,
+    }, Build)
+end
 
-    local rows, visible, allRows, byRecipe, byKey = {}, {}, {}, {}, {}
-    local seenBuy = {}
-    local priced, unknownDE, noPrice = 0, 0, 0
-    local profitable, capital, notInGame = 0, 0, 0
+function Build:Consider(row)
+    local d = self.discovery
+    if d then
+        if row.kind == "craft" and row.inGame == false then return end
+        if row.flags.unpriced or row.flags.noDE or row.flags.dePartial then d.missing = d.missing + 1 end
+        if DiscoveryIssue(row) then return end
+        d[row.kind] = d[row.kind] + 1
+        if row.previewGph then d.preview = d.preview + 1 end
+        row.limitIssue = ns.Plan:MinimumIssue(row.value, row.cost, row.marginFloor, self.settings.minProfit)
+        if (self.per > 0 and row.cost > self.per) or (self.total > 0 and row.cost > self.total) then
+            row.limitIssue = "Above spending limit"
+        end
+        if row.limitIssue then d.limited = d.limited + 1 end
+    end
+    if PassesFilter(row, self.settings) then
+        self.visible[#self.visible + 1] = row
+        if row.costComplete and row.profit and row.profit > 0 then self.capital = self.capital + row.cost end
+    end
+end
 
-    for _, record in ipairs(ns.Catalog:Records()) do
-        local ok, row = pcall(RowFor, record, depth, priceOf, cut, view)
-        if ok and row then
-            allRows[#allRows + 1] = row
-            byRecipe[record.recipeID] = row
-            byKey[row.key] = row
-            row.viewEligible = (view == "vendor" and row.vendorEligible)
-                or (view == "salvage" and row.deEligible)
+--- One recipe.  Never raises: a single broken record must not cost the pass.
+function Build:Add(record)
+    local view, cut = self.view, self.cut
+    local ok, row = pcall(RowFor, record, self.depth, self.priceOf, cut, view)
+    if not ok or not row then return end
 
-            if row.viewEligible then
-                rows[#rows + 1] = row
-                if row.inGame == false then notInGame = notInGame + 1 end
-                if row.flags.noDE and view ~= "vendor" then unknownDE = unknownDE + 1 end
-                if row.flags.unpriced then noPrice = noPrice + 1 else priced = priced + 1 end
-                if row.profit and row.profit > 0 then profitable = profitable + 1 end
+    self.allRows[#self.allRows + 1] = row
+    self.byRecipe[record.recipeID] = row
+    self.byKey[row.key] = row
+    row.viewEligible = (view == "vendor" and row.vendorEligible)
+        or (view == "salvage" and row.deEligible)
 
-                if PassesFilter(row, settings) then
-                    visible[#visible + 1] = row
-                    if row.profit and row.profit > 0 then capital = capital + row.cost end
-                end
-            end
+    if row.viewEligible then
+        self.rows[#self.rows + 1] = row
+        if row.inGame == false then self.notInGame = self.notInGame + 1 end
+        if row.flags.noDE and view ~= "vendor" then self.unknownDE = self.unknownDE + 1 end
+        if row.flags.unpriced then self.noPrice = self.noPrice + 1 else self.priced = self.priced + 1 end
+        if row.costComplete and row.profit and row.profit > 0 then self.profitable = self.profitable + 1 end
 
-            -- The same item, bought instead of made.
-            if settings.showBuys ~= false and row.viewEligible and not seenBuy[row.itemID] then
-                local buyOk, buyRow = pcall(BuyRow, row, depth, priceOf, cut, view)
-                if buyOk and buyRow then
-                    seenBuy[row.itemID] = true
-                    buyRow.viewEligible = true
-                    allRows[#allRows + 1] = buyRow
-                    byKey[buyRow.key] = buyRow
-                    rows[#rows + 1] = buyRow
-                    priced = priced + 1
-                    if buyRow.flags.noDE and view ~= "vendor" then unknownDE = unknownDE + 1 end
-                    if buyRow.profit and buyRow.profit > 0 then profitable = profitable + 1 end
-                    if PassesFilter(buyRow, settings) then
-                        visible[#visible + 1] = buyRow
-                        if buyRow.profit and buyRow.profit > 0 then capital = capital + buyRow.cost end
-                    end
-                end
-            end
+        self:Consider(row)
+    end
+
+    -- The same item, bought instead of made.
+    if (self.discovery or self.settings.showBuys ~= false) and row.viewEligible and not self.seenBuy[row.itemID] then
+        local buyOk, buyRow = pcall(BuyRow, row, function(id, n) return ns.Prices:Depth(id, n) end,
+            self.priceOf, cut, view)
+        if buyOk and buyRow then
+            self.seenBuy[row.itemID] = true
+            buyRow.viewEligible = true
+            self.allRows[#self.allRows + 1] = buyRow
+            self.byKey[buyRow.key] = buyRow
+            self.rows[#self.rows + 1] = buyRow
+            self.priced = self.priced + 1
+            if buyRow.flags.noDE and view ~= "vendor" then self.unknownDE = self.unknownDE + 1 end
+            if buyRow.profit and buyRow.profit > 0 then self.profitable = self.profitable + 1 end
+            self:Consider(buyRow)
         end
     end
+end
 
-    local comparator = SORTS[settings.sort] or SORTS.profit
-    if settings.desc == false then
-        table.sort(visible, function(a, b) return comparator(b, a) end)
-    else
-        table.sort(visible, comparator)
+--- Do one slice of the pass.  @return true when the pass is complete
+function Build:Step()
+    local records, total = self.records, #self.records
+    local budget = (InCombat() and STEP_SECONDS_COMBAT or STEP_SECONDS) * 1000
+    local started = Clock()
+    local done = 0
+    while self.index < total do
+        self.index = self.index + 1
+        self:Add(records[self.index])
+        done = done + 1
+        if done >= MIN_RECORDS_PER_STEP
+            and (done >= MAX_RECORDS_PER_STEP or (Clock() - started) >= budget) then
+            break
+        end
     end
+    return self.index >= total
+end
 
-    self.rows = rows
-    self.allRows = allRows
-    self.visibleRows = visible
-    self.byRecipe = byRecipe
-    self.byKey = byKey
-    self.view = view
-    self.stats = {
-        total = #rows,
-        visible = #visible,
-        priced = priced,
-        unpriced = noPrice,
-        unknownDE = unknownDE,
-        profitable = profitable,
-        notInGame = notInGame,
-        capital = capital,
+--- Swap the finished tables in and tell everyone.
+function Build:Commit()
+    local model = ns.Model
+    local controls = model:ListControls()
+    local comparator = SORTS[controls.sort] or SORTS.profit
+    local ascending = controls.desc == false
+    table.sort(self.visible, function(a, b)
+        if comparator == SORTS.gph then
+            local x, y = a.gph or a.previewGph, b.gph or b.previewGph
+            if (x == nil) ~= (y == nil) then return x ~= nil end
+        elseif a.costComplete ~= b.costComplete then return a.costComplete end
+        if ascending then return comparator(b, a) end
+        return comparator(a, b)
+    end)
+
+    model.rows = self.rows
+    model.allRows = self.allRows
+    model.visibleRows = self.visible
+    model.byRecipe = self.byRecipe
+    model.byKey = self.byKey
+    model.view = self.view
+    model.stats = {
+        discovery = self.discovery,
+        total = #self.rows,
+        visible = #self.visible,
+        priced = self.priced,
+        unpriced = self.noPrice,
+        unknownDE = self.unknownDE,
+        profitable = self.profitable,
+        notInGame = self.notInGame,
+        capital = self.capital,
     }
 
-    ns.Events:Fire(ns.EVENT.MODEL_UPDATED, visible)
+    ns.Events:Fire(ns.EVENT.MODEL_UPDATED, self.visible)
     if ns.UI and ns.UI.OnModelUpdated then ns.UI:OnModelUpdated() end
+end
+
+--------------------------------------------------------------------------------
+-- Scheduling
+--------------------------------------------------------------------------------
+
+local running                   -- the pass in progress, if any
+local restartRequested          -- a pass was asked for while that one ran
+
+--- The whole pass, in this frame.  Tests, and anything that needs the answer
+--- right now.  A background pass, if one is running, is abandoned.
+function Model:Rebuild()
+    running = nil
+    restartRequested = false
+    local build = Build.New()
+    while not build:Step() do end
+    build:Commit()
+end
+
+--- The whole pass, a few milliseconds per frame.  This is what the addon itself
+--- uses: no single frame is ever long enough for the client to time it out.
+function Model:RebuildAsync()
+    if running then
+        -- One pass at a time.  The newer prices and settings win afterwards,
+        -- through the scheduler, so a burst of events cannot queue up passes.
+        restartRequested = true
+        return
+    end
+    if not (C_Timer and C_Timer.After) then
+        Model:Rebuild()
+        return
+    end
+
+    local build = Build.New()
+    running = build
+    restartRequested = false
+
+    local function step()
+        if running ~= build then return end   -- abandoned by a synchronous pass
+        local ok, result = pcall(Build.Step, build)
+        if not ok then
+            running = nil
+            if ns.debug then ns:Print("the ranking pass failed: " .. tostring(result)) end
+            return
+        end
+        if not result then
+            C_Timer.After(0, step)
+            return
+        end
+        running = nil
+        local committed, commitError = pcall(Build.Commit, build)
+        if not committed and ns.debug then
+            ns:Print("the ranking pass could not be swapped in: " .. tostring(commitError))
+        end
+        if restartRequested then
+            restartRequested = false
+            if ns.QueueRebuild then ns:QueueRebuild(0.1) end
+        end
+    end
+    step()
 end
 
 function Model:Visible()

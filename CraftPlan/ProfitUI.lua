@@ -15,7 +15,7 @@ local ProfitUI = {}
 ns.ProfitUI = ProfitUI
 
 local WIDTH = 440
-local HEADER_H = 257
+local HEADER_H = 284
 local ROW_H = 20
 local MAX_ROWS = 7
 local FOOTER_H = 58
@@ -29,6 +29,7 @@ local bestText, noteText, statusText
 local ceilingCheck, ceilingGoldBox, ceilingSilverBox
 local ceilingTotalGoldBox, ceilingTotalSilverBox
 local ownedCheck
+local roiBox, riskBox
 local rows = {}
 local scanButton, marketButton, useBestButton
 
@@ -203,6 +204,48 @@ function ProfitUI:Create()
 
     costText = Font(frame, "GameFontHighlightSmall", "TOPLEFT", 12, -68, 410, "LEFT")
     SetColor(costText, COLOR_TEXT)
+    local costHit = CreateFrame("Button", nil, frame)
+    costHit:SetPoint("TOPLEFT", 12, -65)
+    costHit:SetSize(410, 17)
+    costHit:SetScript("OnEnter", function(self)
+        local a = ProfitUI.analysis
+        if not a or not a.bill then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Cost of the current plan", 1, 1, 1)
+        for _, line in ipairs(a.inputs) do
+            GameTooltip:AddDoubleLine(("%d x %s"):format(line.need, ns:ItemName(line.itemID)),
+                line.total and ns:Money(line.total) or "?")
+            if line.unit then
+                GameTooltip:AddDoubleLine("  Weighted average per unit", ("%.3fs"):format(line.unit / 100))
+            end
+            if line.lot then
+                GameTooltip:AddLine(("  %d from %s"):format(math.min(line.need, line.lot.quantity),
+                    line.lot.estimated and "estimated purchases" or "recorded purchases"), 0.6, 0.9, 1)
+            end
+            if line.quoted then
+                GameTooltip:AddDoubleLine("  Live quote", ns:Money(line.quoted))
+                local order = ns.Profit:PendingOrder(a.bill)
+                if order and order.planned then
+                    GameTooltip:AddDoubleLine("  Planned checkout", ns:Money(order.planned))
+                end
+            elseif line.vendor then
+                GameTooltip:AddLine("  Vendor price", 0.8, 0.8, 0.8)
+            elseif line.planned then
+                GameTooltip:AddDoubleLine("  Remaining checkout", ns:Money(line.planned))
+            end
+        end
+        if a.costBasis == "cash" and a.fullCostComplete and a.bestRoute then
+            local route, proceeds = ns.Profit:BestReturn(a)
+            local profit = proceeds - a.fullCost
+            GameTooltip:AddDoubleLine(route == "sell" and "Sell profit after all costs"
+                or "DE profit after all costs", (profit < 0 and "-" or "") .. ns:Money(math.abs(profit)))
+        end
+        if ns.Profit:GuardEnabled() then
+            GameTooltip:AddLine("The purchase guard includes the cost of owned materials.", 1, 0.8, 0.4)
+        end
+        GameTooltip:Show()
+    end)
+    costHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- SELL -------------------------------------------------------------------
     local sellLabel = Font(frame, "GameFontNormalSmall", "TOPLEFT", 12, -86, 80, "LEFT")
@@ -255,7 +298,7 @@ function ProfitUI:Create()
         GameTooltip:AddLine(ProfitUI.recommendCeiling and "Most for your ceiling"
             or "Best batch at current prices", 1, 1, 1)
         GameTooltip:AddLine((batch.costBasis == "cash" and "You buy %d crafts for %s."
-            or "Materials for %d crafts are worth %s."):format(
+            or "Materials for %d crafts cost %s."):format(
             batch.crafts, ns.Market:Money(cost)), 0.85, 0.85, 0.85, true)
         if batch.costBasis ~= "cash" then
             GameTooltip:AddLine(("Cash needed: %s."):format(ns.Market:Money(batch.cashCost)),
@@ -501,15 +544,52 @@ function ProfitUI:Create()
         GameTooltip:AddLine("What you own is free up to what the batch uses;", 0.85, 0.85, 0.85)
         GameTooltip:AddLine("extra stock is ignored.", 0.85, 0.85, 0.85)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Applies to the whole window, including the ceiling.", 0.75, 0.75, 0.75)
+        GameTooltip:AddLine("Protected purchases and recommendations still use full cost.", 0.75, 0.75, 0.75)
         GameTooltip:AddLine("Counts bags, bank, mailbox and your active auctions.", 0.75, 0.75, 0.75)
         GameTooltip:Show()
     end)
     ownedCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    local function GuardBox(x, label, key, max, help)
+        local title = Font(frame, "GameFontHighlightSmall", "TOPLEFT", x, -248, 116, "LEFT")
+        title:SetText(label)
+        local box = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+        box:SetPoint("TOPLEFT", x + 120, -246)
+        box:SetSize(54, 20)
+        box:SetAutoFocus(false)
+        box:SetMaxLetters(7)
+        box:SetJustifyH("RIGHT")
+        Font(frame, "GameFontHighlightSmall", "TOPLEFT", x + 179, -248, 12, "LEFT"):SetText("%")
+        box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        box:SetScript("OnEscapePressed", function(self)
+            self:SetText(tostring(ns:DB()[key] or "off"))
+            self:ClearFocus()
+        end)
+        box:SetScript("OnEditFocusLost", function(self)
+            local text = self:GetText() or ""
+            local value = tonumber(text)
+            if text:lower() == "off" then ns:DB()[key] = false
+            elseif value and value >= 0 and value <= max then ns:DB()[key] = value end
+            ProfitUI:Refresh()
+        end)
+        box:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(label, 1, 1, 1)
+            GameTooltip:AddLine(help, 0.85, 0.85, 0.85, true)
+            GameTooltip:AddLine("Applies to CraftPlan buys. Type off to disable this limit.", 1, 0.8, 0.4, true)
+            GameTooltip:Show()
+        end)
+        box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return box
+    end
+    roiBox = GuardBox(12, "Minimum ROI", "minROI", 9999,
+        "Require this return on the full cost of each additional craft after the AH cut.")
+    riskBox = GuardBox(222, "Max profit drop", "profitRisk", 100,
+        "10% protects 9g of every 10g in expected scan profit. Higher quotes require a new plan.")
+
     -- Disenchant materials table ---------------------------------------------
     local function Label(text, x, width, justify)
-        local fs = Font(frame, "GameFontNormalSmall", "TOPLEFT", x, -246, width, justify)
+        local fs = Font(frame, "GameFontNormalSmall", "TOPLEFT", x, -HEADER_H + 11, width, justify)
         fs:SetText(text)
         SetColor(fs, COLOR_DIM)
     end
@@ -601,11 +681,12 @@ function ProfitUI:Refresh()
     if not frame or not frame:IsShown() then return end
 
     local ownedFree = ns:DB().ownedFree and true or false
-    -- "Owned free" is a view of the whole window: the bill is built with
-    -- everything the player owns and the analysis is priced as cash, so the
-    -- recommendation and the current profit answer the same question.
+    -- Protected recommendations always use economic cost, even in cash view.
     local bill = ns.Bill:Build(ns:SelectedRecipeID(), ns:Quantity(), ownedFree)
-    local analysis = ns.Profit:Analyze(bill, ownedFree)
+    local quote = ns.Profit:PendingOrder(bill)
+    local analysis = ns.Profit:Analyze(bill, ownedFree, quote)
+    if not roiBox:HasFocus() then roiBox:SetText(tostring(ns:DB().minROI or "off")) end
+    if not riskBox:HasFocus() then riskBox:SetText(tostring(ns:DB().profitRisk or "off")) end
     self.bill = bill
     self.analysis = analysis
 
@@ -657,13 +738,20 @@ function ProfitUI:Refresh()
     local ceilingTotalCopper = tonumber(db.ceilingTotalCopper) or 0
     local ceilingOn = ceilingEnabled and (ceilingCopper > 0 or ceilingTotalCopper > 0)
     local spend, spendReason
+    local guard = ns.Profit:GuardEnabled()
+    local stopped = guard and ns.Profit.blocked
+    if stopped and (stopped.recipeID ~= bill.recipeID or stopped.crafts ~= bill.crafts) then stopped = nil end
     if ns.Price and ns.Price.scanning then
         bestReason = "scanning - best batch will update"
+    elseif stopped and not stopped.cap then
+        bestReason = stopped.reason
+    elseif guard and analysis.stale then
+        bestReason = "Scan prices again before buying."
     else
         bestCrafts, bestReason, _, spend, spendReason =
-            ns.Profit:BestCrafts(bill, nil,
-                ceilingEnabled and ceilingCopper or 0, ownedFree,
-                ceilingEnabled and ceilingTotalCopper or 0)
+            ns.Profit:BestCrafts(bill, stopped and stopped.cap or (quote and bill.crafts),
+                ceilingEnabled and ceilingCopper or 0, ownedFree and not guard,
+                ceilingEnabled and ceilingTotalCopper or 0, quote and quote.adjustment)
     end
     self.bestCrafts = bestCrafts
     self.bestReason = bestReason
@@ -691,10 +779,9 @@ function ProfitUI:Refresh()
             math.floor((ceilingTotalCopper % 10000) / 100)))
     end
 
-    -- The recommendation: with a ceiling, the largest batch that fits;
-    -- otherwise the most profitable one.  One batch, three plain sentences.
+    -- Protected plans always maximize profit inside the spending limits.
     local recommend, recommendReason, recommendCeiling
-    if ceilingOn and spend then
+    if ceilingOn and spend and not guard then
         recommend, recommendReason, recommendCeiling = spend, spendReason, true
     else
         recommend, recommendReason = bestCrafts, bestReason
@@ -711,7 +798,7 @@ function ProfitUI:Refresh()
         local cost = recommend.costBasis == "cash" and recommend.cashCost
             or recommend.fullCost
         recBuyText:SetText((recommend.costBasis == "cash" and "You buy %d crafts for %s"
-            or "Materials for %d crafts are worth %s"):format(
+            or "Best batch   %d crafts   Cost %s"):format(
             recommend.crafts, ns.Market:Money(cost)))
         SetColor(recBuyText, COLOR_TEXT)
         recSellText:SetText(("You sell %s for %s"):format(
@@ -719,8 +806,9 @@ function ProfitUI:Refresh()
                 or "the crafted items",
             proceeds and ns.Market:Money(proceeds) or "-"))
         if recommend.profit >= 0 then
-            recProfitText:SetText(("You make %s in profit"):format(
-                ns.Market:Money(recommend.profit)))
+            local margin = recommend.margin and ("   %.2f%% ROI"):format(recommend.margin * 100) or ""
+            recProfitText:SetText((recommend.costBasis == "cash" and "Cash after new purchases  %s"
+                or "Expected profit  %s"):format(ns.Market:Money(recommend.profit)) .. margin)
             SetColor(recProfitText, COLOR_GREEN)
         else
             recProfitText:SetText(("You lose %s"):format(
@@ -747,8 +835,8 @@ function ProfitUI:Refresh()
 
     local perCraft = (analysis.crafts or 0) > 0
         and analysis.fullCost / analysis.crafts or 0
-    costText:SetText(("CURRENT PLAN (%d crafts):  SPEND %s  -  materials %s (%s each)"):format(
-        bill.crafts or 0, analysis.cashCostComplete and ns.Market:Money(analysis.cashCost) or "?",
+    costText:SetText(("CURRENT PLAN   SPEND %s   Cost %s   %s each"):format(
+        analysis.cashCostComplete and ns.Market:Money(analysis.cashCost) or "?",
         analysis.fullCostComplete and ns.Market:Money(analysis.fullCost) or "?",
         analysis.fullCostComplete and ns.Market:Money(perCraft) or "?"))
 
@@ -765,7 +853,7 @@ function ProfitUI:Refresh()
             if analysis.sellMargin then
                 text = text .. ("  (%d%%)"):format(math.floor(analysis.sellMargin * 100 + 0.5))
             end
-            sellProfitText:SetText(text)
+            sellProfitText:SetText((ownedFree and "cash " or "") .. text)
             SetColor(sellProfitText, analysis.sellProfit >= 0 and COLOR_GREEN or COLOR_RED)
         else
             sellProfitText:SetText("profit ?")
@@ -788,9 +876,9 @@ function ProfitUI:Refresh()
                 analysis.deProfit >= 0 and "+" or "-",
                 ns.Market:Money(math.abs(analysis.deProfit)))
             if analysis.deMargin then
-                text = text .. ("  (%d%%)"):format(math.floor(analysis.deMargin * 100 + 0.5))
+                text = text .. ("  (%.2f%%)"):format(analysis.deMargin * 100)
             end
-            deProfitText:SetText(text)
+            deProfitText:SetText((ownedFree and "cash " or "") .. text)
             SetColor(deProfitText, analysis.deProfit >= 0 and COLOR_GREEN or COLOR_RED)
         else
             deProfitText:SetText("profit ?")
@@ -902,9 +990,16 @@ function ProfitUI:Refresh()
     if ns.MarketUI then marketButton:Enable() else marketButton:Disable() end
 
     local gold = ns.Profit:PlayerGold()
-    statusText:SetText("Assumes sales at current listing prices."
-        .. (gold and ("  Gold: " .. ns.Market:Money(gold)) or ""))
-    SetColor(statusText, COLOR_DIM)
+    if quote and guard and quote.expectedProfit then
+        statusText:SetText(("Quote   %s profit %s   Protected %s"):format(
+            quote.route == "disenchant" and "DE" or "Sell",
+            ns.Market:Money(quote.expectedProfit), ns.Market:Money(quote.protectedProfit)))
+        SetColor(statusText, COLOR_TEXT)
+    else
+        statusText:SetText("Assumes sales at current listing prices."
+            .. (gold and ("  Gold: " .. ns.Market:Money(gold)) or ""))
+        SetColor(statusText, COLOR_DIM)
+    end
 
     frame:SetHeight(HEADER_H + rowsUsed * ROW_H + 108 + FOOTER_H)
 end

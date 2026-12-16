@@ -189,6 +189,15 @@ function Vendor:Click(itemID, units, searchOnly)
         name = info.name,
         at = now(),
     }
+    if ns.Profit then
+        local allowed, reference, _, shortfall = ns.Profit:AllowOrder(itemID, count, self.pending)
+        if not allowed then
+            self.pending = nil
+            return true -- handled here, do not fall through to the AH
+        end
+        self.pending.reference = reference
+        self.pending.shortfall = shortfall
+    end
     if ns.RequestRefresh then ns:RequestRefresh() end
     return true
 end
@@ -215,6 +224,7 @@ function Vendor:Confirm()
         if ns.RequestRefresh then ns:RequestRefresh() end
         return false
     end
+    if ns.Profit and not ns.Profit:AllowOrder(pending.itemID, pending.units, pending) then return false end
     local perCall = math.floor(PerCall(index) / info.stack) * info.stack
     local left, bought = pending.units, 0
 
@@ -234,6 +244,9 @@ function Vendor:Confirm()
         return false
     end
 
+    if ns.Session and ns.Session.VendorPurchase then
+        ns.Session:VendorPurchase(pending.itemID, bought, bought * info.unitPrice)
+    end
     ns:Print(("|cff6be88cBought %d x %s from the vendor for %s.|r"):format(
         bought, pending.name or ns:ItemName(pending.itemID),
         ns:Money((bought / info.stack) * info.price)))

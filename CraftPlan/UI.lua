@@ -250,8 +250,14 @@ local function CreateRow(index)
                 end
                 local fullCost = full and full.cost or ns.Price:CostFor(entry.itemID, entry.quantity)
                 if fullCost then
-                    GameTooltip:AddDoubleLine(("All %d"):format(entry.quantity),
+                    GameTooltip:AddDoubleLine(("Replace %d at current prices"):format(entry.quantity),
                         "~" .. ns:Money(fullCost), 0.75, 0.75, 0.75, 0.75, 0.75, 0.75)
+                end
+                for _, input in ipairs(UI.profit and UI.profit.inputs or {}) do
+                    if input.itemID == entry.itemID and input.unit then
+                        GameTooltip:AddDoubleLine("Plan average per unit", ("%.3fs"):format(input.unit / 100))
+                        break
+                    end
                 end
             end
 
@@ -1038,9 +1044,12 @@ function UI:Refresh()
 
     local profit
     if ns.Profit and ns.Profit.Analyze then
-        local owned = ns:DB().ownedFree
+        -- The plan header shows the profit used for purchase decisions. The
+        -- optional cash-only comparison is labelled separately in Profit.
+        local owned = ns:DB().ownedFree and not ns.Profit:GuardEnabled()
         local profitBill = owned and ns.Bill:Build(recipeID, ns:Quantity(), true) or bill
-        local ok, value = pcall(ns.Profit.Analyze, ns.Profit, profitBill, owned)
+        local order = ns.Profit.PendingOrder and ns.Profit:PendingOrder(profitBill)
+        local ok, value = pcall(ns.Profit.Analyze, ns.Profit, profitBill, owned, order)
         if ok then profit = value end
     end
     UI.profit = profit

@@ -1,7 +1,7 @@
 --[[----------------------------------------------------------------------------
 CraftPlan - profit.
 
-Inputs are valued at replacement cost across the reagent listings. Cash needed
+Inputs use matching purchases first, then the cheapest available units. Cash needed
 counts only missing inputs, including the full buyout of any indivisible stack.
 Both output routes assume that each item sells at the current base posting
 price after the auction house cut. Competing listings give prices, not demand.
@@ -43,12 +43,48 @@ end
 
 -- The unused portion of the last stack remains in inventory. Only the
 -- consumed portion is a crafting expense, but buying it needs the full buyout.
-local function ReagentCosts(book, quantity, cursor)
+local function ReagentCosts(book, quantity, cursor, lot)
+    local paidUnits = lot and math.min(quantity, lot.quantity) or 0
+    local paid = paidUnits > 0 and paidUnits * lot.unit or 0
+    quantity = quantity - paidUnits
+    if quantity <= 0 then return paid, paid, false, paidUnits end
+    if not book then return nil end
     local cash, covered, complete, last = ns.Market:Fill(book.levels, book.commodity, math.ceil(quantity), cursor)
     if not last then return nil end
     local used = cash + (quantity - covered) * last
     if not complete then cash = used end
-    return used, cash, not complete, covered
+    return paid + used, paid + cash, not complete, paidUnits + covered
+end
+
+-- Receipts are a weighted cost pool for a single plan. Only units still held
+-- can displace a market purchase. Filed visits pass their own receipts instead.
+function Profit:ReceiptPool(purchases)
+    local pool = {}
+    for _, line in ipairs(purchases or {}) do
+        if line.itemID and (line.quantity or 0) > 0 and (line.copper or 0) > 0 then
+            local lot = pool[line.itemID] or { quantity = 0, copper = 0 }
+            lot.quantity = lot.quantity + line.quantity
+            lot.copper = lot.copper + line.copper
+            lot.estimated = lot.estimated or line.estimate
+            pool[line.itemID] = lot
+        end
+    end
+    return pool
+end
+
+local function PaidLot(entry, pool, limit)
+    if not pool or limit <= 0 then return nil end
+    local qty, cost, estimated = 0, 0, false
+    for _, id in ipairs(entry.itemIDs or { entry.itemID }) do
+        local lot = pool[id]
+        if lot then
+            qty, cost = qty + lot.quantity, cost + lot.copper
+            estimated = estimated or lot.estimated
+        end
+    end
+    if qty > 0 then
+        return { quantity = math.min(qty, limit), unit = cost / qty, estimated = estimated }
+    end
 end
 
 function Profit:Value(itemID, quantity, skipDepth)
@@ -58,14 +94,16 @@ end
 --- Value a whole bill entry, including interchangeable reagents.
 -- A slot that accepts any of several items is bought from the cheapest mix, so
 -- the entry is priced from the merged book rather than from its first item.
-function Profit:EntryValue(entry, quantity, skipDepth)
+function Profit:EntryValue(entry, quantity, skipDepth, lot)
     quantity = tonumber(quantity) or 0
     if type(entry) ~= "table" or quantity <= 0 then return nil end
-    local book = ns.Market and ns.Market.BookFor and ns.Market:BookFor(entry)
-    if not book or type(book.levels) ~= "table" or #book.levels == 0 then return nil end
-
-    local used, cash, partial, covered = ReagentCosts(book, quantity)
+    local book = ns.Market:BookFor(entry)
+    local used, cash, partial, covered = ReagentCosts(book, quantity, nil, lot)
     if not used then return nil end
+    if lot and lot.quantity >= quantity then
+        return { total = used, unit = lot.unit, cost = cash, covered = covered,
+            lowest = lot.unit, partial = false, paid = used }
+    end
 
     local age
     if not book.vendor or book.merged then
@@ -77,6 +115,7 @@ function Profit:EntryValue(entry, quantity, skipDepth)
 
     return {
         total = used, unit = used / quantity, cost = cash, partial = partial,
+        paid = lot and lot.unit * lot.quantity or 0,
         age = age, covered = covered, lowest = book.levels[1][1],
         depth = not skipDepth and ns.Market:Depth(book.levels) or nil,
         commodity = book.commodity and true or false,
@@ -94,10 +133,9 @@ local function SaleValue(itemID, quantity)
     return { total = unit * quantity, unit = unit, age = ns.Price:Age(itemID) }
 end
 
---- Both routes for this bill.  `useOwned` prices them as cash: the reagents
---- already owned are free and only the checkout counts, so CURRENT and the
---- best batch answer the same question.
-function Profit:Analyze(bill, useOwned)
+-- Reprice a plan, or a filed subset with its own receipt pool. Preserve both
+-- remaining cash and the acquisition cost of the units consumed.
+function Profit:Materials(bill, receipts, crafts, quote)
     local result = {
         available = false,
         crafts = 0,
@@ -108,17 +146,22 @@ function Profit:Analyze(bill, useOwned)
         cashMissing = 0,
         cut = self:GetCut(),
         notes = {},
+        inputs = {},
+        vendorCost = 0,
+        receiptCost = 0,
     }
     if type(bill) ~= "table" or type(bill.entries) ~= "table" then
         return result
     end
 
     result.bill = bill
-    result.crafts = tonumber(bill.crafts) or 0
-    result.outputCount = tonumber(bill.outputCount) or result.crafts
+    result.crafts = crafts or tonumber(bill.crafts) or 0
+    local scale = crafts and crafts / bill.crafts or 1
+    result.outputCount = (tonumber(bill.outputCount) or bill.crafts or 0) * scale
     result.outputItemID = bill.outputItemID
     result.reagentsPending = bill.reagentsPending
 
+    local pool = receipts or (ns.Session and ns.Session.Basis and ns.Session:Basis(bill))
     local fullMissing, cashMissing = 0, 0
     local oldest
     for _, entry in ipairs(bill.entries) do
@@ -126,8 +169,37 @@ function Profit:Analyze(bill, useOwned)
             if type(entry.itemIDs) == "table" and #entry.itemIDs > 1 then
                 result.alternatives = true
             end
-            local full = self:EntryValue(entry, entry.quantity, true)
+            local need = math.floor(entry.quantity * scale + 0.5)
+            local held = receipts and need or entry.effective or entry.have or 0
+            local lot = PaidLot(entry, pool, held)
+            local missing = receipts and 0 or (entry.missing or 0)
+            local cash = missing > 0 and self:EntryValue(entry, missing, true) or nil
+            local full = self:EntryValue(entry, need, true, lot)
+            local line = { itemID = entry.itemID, need = need, held = held, lot = lot,
+                entry = entry, missing = missing, planned = cash and cash.cost }
+            result.inputs[#result.inputs + 1] = line
+            -- A server quote covers the actual shortfall. Do not add it on
+            -- top of a second estimate for those same units.
+            if quote and quote.itemID == entry.itemID and missing > 0 and cash and full
+                and (quote.totalPrice or 0) > 0 then
+                local units = quote.units or quote.quantity
+                local take = math.min(units, missing)
+                local replaced = self:EntryValue(entry, take, true)
+                if replaced then
+                    local used = quote.totalPrice * take / units
+                    full.total = full.total + used - replaced.total
+                    cash.cost = cash.cost + quote.totalPrice - replaced.cost
+                    line.quoted, result.quoted = used, true
+                end
+            end
             if full then
+                line.total, line.unit = full.total, full.total / need
+                line.vendor = full.vendor and not full.merged
+                result.receiptCost = result.receiptCost + (full.paid or 0)
+                if line.vendor then
+                    result.vendorCost = result.vendorCost + full.total - (full.paid or 0)
+                end
+                if lot and lot.estimated then result.receiptEstimate = true end
                 result.fullCost = result.fullCost + full.total
                 if full.partial then result.materialPartial = true end
                 if full.estimated then result.vendorEstimate = true end
@@ -136,8 +208,7 @@ function Profit:Analyze(bill, useOwned)
                 fullMissing = fullMissing + 1
             end
 
-            if (entry.missing or 0) > 0 then
-                local cash = self:EntryValue(entry, entry.missing, true)
+            if missing > 0 then
                 if cash then
                     result.cashCost = result.cashCost + cash.cost
                     if cash.partial then result.cashPartial = true end
@@ -154,6 +225,25 @@ function Profit:Analyze(bill, useOwned)
     local valid = not result.currencyCost and not result.reagentsPending
     result.fullCostComplete = valid and fullMissing == 0
     result.cashCostComplete = valid and cashMissing == 0 and not result.cashPartial
+    result.oldestAge = oldest
+    return result
+end
+
+-- Choose by net proceeds. The same inputs are consumed on either route.
+function Profit:BestReturn(result)
+    local de = result.canDisenchant and (result.deMissing or 0) == 0 and result.deNet
+    if result.sellNet and (not de or result.sellNet >= de) then
+        return "sell", result.sellNet, result.sellGross
+    elseif de then
+        return "disenchant", de, result.deGross
+    end
+end
+
+function Profit:Analyze(bill, useOwned, quote)
+    local result = self:Materials(bill, nil, nil, quote)
+    if not result.bill then return result end
+    local oldest = result.oldestAge
+    local fullMissing, cashMissing = result.fullMissing, result.cashMissing
 
     -- Which cost answers the question this window is asking.  "Owned free" is
     -- cash: the shortfall checkout, with everything already owned costing zero.
@@ -227,15 +317,11 @@ function Profit:Analyze(bill, useOwned)
     end
 
     -- Pick the best route -----------------------------------------------------
-    local bestRoute, bestProfit
     result.canDisenchant = not (estimate and ns.Salvage and ns.Salvage.HasEnchanting
         and ns.Salvage:HasEnchanting() == false)
-    local usableDE = result.canDisenchant and result.deProfit
-    if result.sellProfit and (not usableDE or result.sellProfit >= usableDE) then
-        bestRoute, bestProfit = "sell", result.sellProfit
-    elseif usableDE then
-        bestRoute, bestProfit = "disenchant", result.deProfit
-    end
+    local bestRoute, bestNet = self:BestReturn(result)
+    if not basisComplete then bestRoute = nil end
+    local bestProfit = bestRoute and bestNet - basisCost or nil
     result.bestRoute = bestRoute
     result.bestProfit = bestProfit
     result.bestMargin = bestRoute == "sell" and result.sellMargin
@@ -256,6 +342,9 @@ function Profit:Analyze(bill, useOwned)
 
     -- Plain-language warnings ------------------------------------------------
     local notes = result.notes
+    if owned then notes[#notes + 1] = "Cash view excludes previous purchases." end
+    if result.quoted then notes[#notes + 1] = "Includes the pending quote." end
+    if result.receiptEstimate then notes[#notes + 1] = "Some purchase costs are estimates." end
     if result.reagentsPending then notes[#notes + 1] = "Waiting for the full recipe." end
     if result.vendorEstimate then notes[#notes + 1] = "Some vendor prices are estimates. Visit the merchant to confirm." end
     if result.alternatives then
@@ -337,9 +426,11 @@ end
 --- bank, mailbox and active auctions) is free up to the amount the batch
 --- consumes, and only the shortfall is charged.  The excess stock never enters
 --- the sum either way.
-function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
+function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling, adjustment)
     if type(bill) ~= "table" or not bill.recipeID then return nil, "no recipe" end
     local ownFree = useOwned and true or false
+    local floor = tonumber(ns:DB().minROI)
+    if not floor and tonumber(ns:DB().profitRisk) then floor = 0 end
     -- The owned-free option counts bags, mail, bank and the player's own active
     -- auctions, so the unit bill is built with everything the player has.
     local unitBill = ns.Bill:Build(bill.recipeID, 1, ownFree)
@@ -372,33 +463,41 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         tostring(panelCap), tostring(one.gold), tostring(one.cut),
         one.bestRoute, tostring(one.sellNet), tostring(one.deNet),
         tostring(estimate and estimate.source), tostring(estimate and estimate.samples),
-        tostring(ceilingValue), tostring(totalCeilingValue),
+        tostring(ceilingValue), tostring(totalCeilingValue), tostring(floor),
+        tostring(adjustment and adjustment.itemID), tostring(adjustment and adjustment.rate),
+        tostring(adjustment and adjustment.units),
         ownFree and "owned" or "full" }
+    local pool = ns.Session and ns.Session.Basis and ns.Session:Basis(unitBill)
     for _, entry in ipairs(unitBill.entries) do
         local per = tonumber(entry.quantity) or 0
         if entry.itemID and per > 0 then
             local book = ns.Market.BookFor and ns.Market:BookFor(entry)
             local held = entry.effective or entry.have or 0
             if ownFree and entry.owned then held = entry.owned end
+            local lot = PaidLot(entry, pool, held)
             local depth = book and ns.Market:Depth(book.levels) or 0
             if depth < math.huge then
-                local cap = math.floor((depth + held) / per)
+                local covered = held
+                if depth == 0 and (not ownFree or floor) then covered = lot and lot.quantity or 0 end
+                local cap = math.floor((depth + covered) / per)
                 local listed = math.floor(depth / per)
                 materialCap = math.min(materialCap or cap, cap)
                 marketCap = math.min(marketCap or listed, listed)
             end
             -- Unpriced owned stock supports only the crafts it covers.
-            if depth > 0 then
-                scanCapped = scanCapped or (book.truncated and true or false)
+            if depth > 0 or lot then
+                scanCapped = scanCapped or (book and book.truncated and true or false)
                 materials[#materials + 1] = {
-                    book = book, per = per, held = held,
-                    fullCursor = {}, cashCursor = {},
+                    book = book, per = per, held = held, lot = lot,
+                    offer = adjustment and adjustment.itemID == entry.itemID and adjustment,
+                    fullCursor = {}, cashCursor = {}, offerCursor = {},
                 }
-            elseif not ownFree or held < per then
+            elseif not ownFree or floor or held < per then
                 return nil, "missing reagent prices"
             end
             keyParts[#keyParts + 1] = table.concat(entry.itemIDs or {entry.itemID}, ",")
-            keyParts[#keyParts + 1] = table.concat({per, held, depth,
+            keyParts[#keyParts + 1] = table.concat({per, held, depth, lot and lot.quantity or 0,
+                lot and lot.unit or 0,
                 book and book.levels[1] and book.levels[1][1] or 0}, ":")
         end
     end
@@ -474,13 +573,22 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
             table.concat(limits, " or "), needs)
     end
 
+    local previous, stopped, belowFloor = 0, false, false
     for crafts = 1, limit do
         local full, cash, partial = 0, 0, false
         for _, material in ipairs(materials) do
             local needed = material.per * crafts
             local used, checkout, beyondDepth =
-                ReagentCosts(material.book, needed, material.fullCursor)
-            full = full + used
+                ReagentCosts(material.book, needed, material.fullCursor, material.lot)
+            -- Cash-only projections can have unpriced stock beyond a receipt.
+            full = full + (used or 0)
+            local offer = material.offer
+            if offer and needed > material.held then
+                local quoted = math.min(needed - material.held, offer.units)
+                local consumed, paid = ReagentCosts(material.book, quoted, material.offerCursor)
+                full = full + consumed * offer.rate
+                cash = cash + paid * offer.rate
+            end
             partial = partial or beyondDepth
             if material.held == 0 then
                 cash = cash + checkout
@@ -491,8 +599,17 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
             end
         end
         if crafts == 1 then firstCashCost = cash end
+        -- Check the incremental craft. Profitable early units must never
+        -- subsidise buying into an expensive tail of the order book.
+        if floor and cash > 0 and (partial or perCraftNet + 1e-6 < (full - previous) * (1 + floor / 100)) then
+            stopped = true
+            break
+        end
+        previous = full
         local budget = BudgetFor(crafts)
-        if cash <= budget then
+        local eligible = not floor or cash == 0 or perCraftNet * crafts + 1e-6 >= full * (1 + floor / 100)
+        if not eligible and cash <= budget then belowFloor = true end
+        if eligible and cash <= budget then
             -- Cash never falls as the batch grows, so the last batch that fits
             -- is the one that uses the most of the ceiling.
             affordableCap = crafts
@@ -505,7 +622,7 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         -- when none of the affordable batches has a positive return.
         -- A stack buyout can exceed the per-craft budget at one count and
         -- fit again at a later count. Track both optima independently.
-        if profit > 0.000001 then
+        if eligible and profit > 0.000001 then
             if not unrestricted or profit > unrestricted.profit + 0.000001 then
                 unrestricted = Result(crafts, full, cash, partial, budget)
             end
@@ -532,6 +649,8 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
         best.cappedBy = CappedBy(best)
         best.limitedByBudget = best.crafts ~= unrestricted.crafts
         if best.limitedByBudget then best.unrestricted = unrestricted end
+    elseif (stopped or belowFloor) and not affordableCap then
+        reason = ("No purchase meets %g%% minimum ROI"):format(floor)
     elseif affordableCap then
         reason = "no profitable affordable batch"
     else
@@ -546,12 +665,174 @@ function Profit:BestCrafts(bill, maxCrafts, ceiling, useOwned, totalCeiling)
 
     local spendReason
     if not spend then
-        spendReason = BudgetReason()
+        spendReason = (stopped or belowFloor) and reason or BudgetReason()
     end
 
     bestCache = { key = key, best = best, reason = reason, spend = spend,
         spendReason = spendReason }
     return best, reason, false, spend, spendReason
+end
+
+-- The order guard always charges for owned inputs. It evaluates the scan at
+-- request time and the live total again inside the confirming click.
+function Profit:GuardEnabled()
+    return tonumber(ns:DB().minROI) ~= nil or tonumber(ns:DB().profitRisk) ~= nil
+end
+
+-- Shared with Salvage Deals. Its selected exit is always DE or vendor, so
+-- expose the limits without making it switch the active profession recipe.
+local function ProtectedProfit(profit, risk)
+    return risk and math.max(0, profit * (1 - risk / 100)) or 0
+end
+
+_G.CraftPlanPricing = {
+    Limits = function()
+        local db = ns:DB()
+        return tonumber(db.minROI), tonumber(db.profitRisk),
+            db.ceilingOn and db.ceilingCopper or 0, db.ceilingOn and db.ceilingTotalCopper or 0
+    end,
+    VendorPrice = function(id) return ns.Vendor:UnitPrice(id) end,
+    ProtectedProfit = ProtectedProfit,
+    -- Defer our generic post-hook until the other buyer knows whether the
+    -- call succeeded. That way History gets the exact quote once.
+    BeginReceipt = function()
+        if not ns.Auction or ns.Auction.confirming then return false end
+        ns.Auction:Clear()
+        ns.Auction.confirming = true
+        return true
+    end,
+    EndReceipt = function(ok, id, amount, total, planned)
+        ns.Auction.confirming = nil
+        if ok then
+            ns.Auction:RememberConfirmation(id, amount)
+            ns.Auction:Book(id, amount, total, planned)
+        end
+    end,
+}
+
+function Profit:RememberScan()
+    self.references, self.blocked = {}, nil
+    if not self:GuardEnabled() or not ns.Bill or not ns.SelectedRecipeID then return end
+    local bill = ns.Bill:Build(ns:SelectedRecipeID(), ns:Quantity())
+    if not bill then return end
+    local scan = self:Analyze(bill)
+    if scan.bestProfit and not scan.stale and not scan.materialPartial then
+        self:Reference(scan)
+    end
+end
+
+-- A quote or a purchase changes the working book, never the benchmark.
+-- For a newly selected quantity use its first complete plan on this scan.
+function Profit:Reference(scan)
+    local bill = scan.bill
+    self.references = self.references or {}
+    local key = tostring(bill.recipeID) .. "/" .. bill.crafts
+    local ref = self.references[key]
+    if not ref or ref.scan ~= ns.Price.scanID then
+        ref = { recipeID = bill.recipeID, crafts = bill.crafts, scan = ns.Price.scanID,
+            profit = scan.bestProfit, route = scan.bestRoute }
+        self.references[key] = ref
+    end
+    return ref
+end
+
+function Profit:PendingOrder(bill)
+    if not bill then return end
+    local order = (ns.Vendor and ns.Vendor.Pending and ns.Vendor:Pending())
+        or (ns.Auction and ns.Auction.PendingQuote and ns.Auction:PendingQuote())
+    if order and order.reference and (order.reference.recipeID ~= bill.recipeID
+        or order.reference.crafts ~= bill.crafts or order.reference.scan ~= ns.Price.scanID) then return end
+    return order
+end
+
+function Profit:CheckOrder(itemID, quantity, quote)
+    if not self:GuardEnabled() then return true end
+    local db = ns:DB()
+    local bill = ns.Bill:Build(ns:SelectedRecipeID(), ns:Quantity())
+    if not bill or bill.reagentsPending then return false, "Select a complete recipe." end
+    local scan = self:Analyze(bill)
+    local input
+    for _, line in ipairs(scan.inputs) do
+        if line.itemID == itemID then input = line break end
+    end
+    if not input or input.missing <= 0 or quantity <= 0
+        or (quote and quote.units and quantity < input.missing)
+        or (not (quote and quote.units) and quantity > input.missing)
+        or (quote and quote.shortfall and quote.shortfall ~= input.missing) then
+        return false, "The shortfall changed. Request a fresh quote."
+    end
+    if scan.receiptEstimate then
+        return false, "An earlier purchase has no confirmed price. Its cost is an estimate."
+    end
+    if ns.Price.scanning or scan.stale or not scan.bestRoute or not input.planned
+        or scan.cashPartial or scan.materialPartial then
+        return false, "Need fresh, complete prices. Scan prices again."
+    end
+    local baseline = self:Reference(scan)
+    local plan, adjustment = scan
+    local planned = input.planned
+    if quantity < input.missing then
+        planned = self:EntryValue(input.entry, quantity, true).cost
+    end
+    if quote then
+        if (quote.totalPrice or 0) <= 0 or (quote.reference and quote.reference ~= baseline) then
+            return false, "Plan or scan changed. Request a fresh quote."
+        end
+        plan = self:Analyze(bill, false, quote)
+        if not plan.quoted or not plan.bestProfit then return false, "Could not verify this quote." end
+        -- The server gives a total only. Scale the scanned tiers proportionally
+        -- for the marginal check. Never apply a new price to past purchases.
+        adjustment = { itemID = itemID,
+            rate = quote.totalPrice / planned - 1, units = quantity }
+    end
+    local best, reason, _, spend, spendReason = self:BestCrafts(bill, bill.crafts,
+        db.ceilingOn and db.ceilingCopper or 0, false,
+        db.ceilingOn and db.ceilingTotalCopper or 0, adjustment)
+    if not best or not spend or spend.crafts < bill.crafts or best.crafts < bill.crafts then
+        if quote then
+            self.blocked = { recipeID = bill.recipeID, crafts = bill.crafts,
+                cap = best and best.crafts, reason = "Quote too high. Scan prices again." }
+        end
+        return false, best and ("Reduce to %d crafts and recheck prices."):format(best.crafts)
+            or reason or spendReason or "No profitable purchase."
+    end
+    -- Check the exact final checkout too. A vendor can require a whole
+    -- bundle even when only a few of its units go into the craft.
+    local cap = plan.gold or math.huge
+    if db.ceilingOn then
+        local total, per = tonumber(db.ceilingTotalCopper) or 0, tonumber(db.ceilingCopper) or 0
+        if total > 0 then cap = math.min(cap, total) end
+        if per > 0 then cap = math.min(cap, bill.crafts * per) end
+    end
+    if plan.cashCost > cap + 1e-6 then return false, "Checkout exceeds the available budget." end
+    if plan.bestProfit + 1e-6 < plan.fullCost * (tonumber(db.minROI) or 0) / 100 then
+        return false, "The confirmed cost puts this plan below minimum ROI."
+    end
+    local risk = tonumber(db.profitRisk)
+    local protected = ProtectedProfit(baseline.profit, risk)
+    if plan.bestProfit <= 0 or plan.bestProfit + 1e-6 < protected then
+        self.blocked = { recipeID = bill.recipeID, crafts = bill.crafts,
+            reason = "Quote exceeds the profit limit. Scan prices again." }
+        return false, ("Expected profit %s falls below %s. Scan prices again."):format(
+            ns:Money(plan.bestProfit), ns:Money(math.ceil(protected - 1e-6)))
+    end
+    if quote then
+        self.blocked = nil
+        quote.adjustment = adjustment
+        quote.expectedProfit, quote.route = plan.bestProfit, plan.bestRoute
+        quote.protectedProfit = protected
+    end
+    return true, nil, baseline, planned, input.missing
+end
+
+function Profit:AllowOrder(itemID, quantity, quote)
+    local ok, reason, reference, planned, shortfall = self:CheckOrder(itemID, quantity, quote)
+    if not ok then
+        ns:Print("Purchase stopped. " .. reason)
+        if ns.Auction then ns.Auction:SetActivity("error", itemID, reason) end
+    end
+    if quote and planned then quote.planned = quote.planned or planned end
+    return ok, reference, planned, shortfall
 end
 
 function Profit:RouteText(route, amount, uncertain)

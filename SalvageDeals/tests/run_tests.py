@@ -33,7 +33,7 @@ def toc_files():
     return files
 
 
-def main():
+def run_suite(suite):
     lua = LuaRuntime(unpack_returned_tuples=True)
     lua.execute(read_text(os.path.join(ADDON_DIR, "tests", "mock_wow.lua")))
     lua.execute("_G.__SD_NS = {}")
@@ -49,6 +49,9 @@ def main():
     )
 
     namespace = lua.globals().__SD_NS
+    buddy_dir = os.path.join(os.path.dirname(ADDON_DIR), "DisenchantBuddy")
+    if suite == "tooltip.lua" and os.path.isfile(os.path.join(buddy_dir, "AddDisenchantInfo.lua")):
+        lua.globals().__SD_BUDDY_DIR = buddy_dir.replace("\\", "/")
 
     for filename in toc_files():
         path = os.path.join(ADDON_DIR, filename)
@@ -65,8 +68,8 @@ def main():
 
     try:
         report = loader(
-            read_text(os.path.join(ADDON_DIR, "tests", "test_suite.lua")),
-            "tests/test_suite.lua",
+            read_text(os.path.join(ADDON_DIR, "tests", suite)),
+            "tests/" + suite,
             ADDON_NAME,
             namespace,
         )
@@ -79,4 +82,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(max(run_suite(name) for name in ("test_suite.lua", "protection.lua", "flips.lua", "tooltip.lua")))

@@ -586,9 +586,7 @@ function Market:Capture(itemID, book)
     self:PruneItem(item)
 end
 
---- Remove units that were just bought from the live book.
--- This is deliberately not written to disk: it is a short-lived correction to
--- the scan, and the next real scan replaces it.
+-- Remove purchased units from both the live and restored book until rescan.
 function Market:OnPurchase(itemID, quantity)
     itemID, quantity = tonumber(itemID), tonumber(quantity)
     if not itemID or not quantity or quantity <= 0 then return end
@@ -616,6 +614,8 @@ function Market:OnPurchase(itemID, quantity)
     book.adjusted = (book.adjusted or 0) + quantity
     book.adjustedAt = time()
     if ns.Price and ns.Price.Touch then ns.Price:Touch() end
+    -- Reloading must not put the cheapest units we just bought back on sale.
+    if ns.Price and ns.Price.Save then ns.Price:Save() end
 
     self.lastPurchase = { itemID = itemID, quantity = quantity, at = time() }
     ns:RequestRefresh()

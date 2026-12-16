@@ -277,19 +277,18 @@ makes 5    2 short    ~3g 10s    DE +2g 50s
 Hover that line for the breakdown, or click it (or `/cp profit`) for the full
 **Craft Plan - Profit** window.
 
-The line ends with the margin on the material cost (`DE +2g 50s (34%)`), and the
-Profit window shows the same percentage beside both routes' profit — over the
-full material cost, or over the cash spent when *owned materials are free* is on. The Market window's **Profit** button opens the
-same window.
-
-The window answers four separate questions:
+The plan header shows the best route and the return on material cost. Hover
+**CURRENT PLAN** in Profit to see each ingredient's weighted average price,
+recorded purchases and any live quote.
 
 1. **What do the materials cost?**
-   * `Materials` is the full cost of all N crafts at today's prices. Held
-     materials are valued at what they would cost to replace, so profit is
-     economic profit, not “free because it was already in my bags”.
-   * `cash now` is only the shortfall you would actually buy. That is the money
-     leaving your pocket today.
+   * **Cost** includes purchased materials at their recorded average cost up
+     to the amount still held for this recipe. Other units use the cheapest
+     available listings for the quantity or the vendor price. A live quote
+     replaces the estimate for the units it covers.
+   * **Spend** is the remaining checkout. A zero checkout can still have a
+     substantial material cost.
+
 2. **What would selling the item pay?**
    * Projected proceeds use the Sell panel’s base posting price per unit for
      every crafted item, after the auction house cut. This assumes all items
@@ -331,17 +330,10 @@ The window answers four separate questions:
    * Both routes use the same `AH cut` (default **5%**, set with
      `/cp cut <0-50>`). Actual proceeds depend on the posting price and whether the items sell.
 4. **How many crafts make the most profit right now?**
-   * The recommendation above the material table is three sentences, one after
-     the other:
-
-     ```
-     Materials for 47 crafts are worth 1g 20s
-     You sell the crafted items for 13g 50s
-     You make 12g 30s in profit
-     ```
-   * With owned materials free, the first line shows the cash needed for
-     missing supplies. For recipes with variable yields the plan uses the
+   * The recommendation above the material table shows the best batch size,
+     material cost, expected proceeds, profit and ROI. Variable yields use the
      minimum output per craft.
+
    * The optimizer compares total expected profit for each supported craft count
      up to 999. Each extra craft pays the reagent prices at its depth in the
      listings. The disenchant route requires Enchanting.
@@ -364,20 +356,38 @@ The window answers four separate questions:
    * The footer shows your current gold and the sale-price assumption.
    * **Use 47** (or clicking the line) sets the plan to that craft count. If
      gold is the limiting factor, it uses the best affordable count.
-   * **Owned mats free** (the second tick-box) decides the best count on cash:
-     only the materials you still have to buy count, and the ones you own —
-     including active auctions — are free up to what the batch consumes. See
-     "Owned materials are free" below.
-   * The recommendation does not depend on the number currently typed in the
-     plan; it updates when prices are scanned or a purchase changes the books.
-     While a scan is running the sentences say it is updating rather than
-     showing a stale answer. The disenchant source line above the table says
-     whether that value is measured or still an estimate.
+   * **CURRENT PLAN**, **SELL** and **DISENCHANT** refer to the selected
+     quantity. **Use** applies the recommended quantity. It never buys
+     anything. Press **Scan prices** to update inputs and both output routes.
 
-The **CURRENT PLAN** line and the SELL / DISENCHANT lines describe the plan's
-current craft count; the three sentences are the recommendation. Press **Scan
-prices** to refresh every reagent, the crafted item and its disenchant
-materials; it deliberately does not switch to Auctionator.
+### Purchase protection
+
+Two fields in Profit control purchases through CraftPlan's AH and vendor
+buttons. Enter a percentage and press Enter, or type `off` for that field.
+
+- **Minimum ROI** defaults to 0%. The recommended batch must have positive
+  expected profit. Each additional craft requiring purchases and the full
+  batch must meet the ROI floor. For example, `/cp roi 10` requires at least
+  10s of expected profit for each 1g of material cost after the auction cut.
+- **Max profit drop** defaults to 10%. With `/cp risk 10`, a plan expected to
+  earn 6g at scan time can lose at most 60s of profit across its purchases.
+  A plan expected to earn 1g can lose only 10s. Set this field to 0 to permit
+  no reduction. A new scan resets the reference. A newly selected quantity
+  uses the first complete purchase plan for that quantity on the scan.
+
+The checks use the higher available proceeds from selling or disenchanting.
+Check the recommended route before buying. The server supplies a single
+commodity total. For the marginal check the planner scales the scanned
+price tiers to that total. For the full batch it uses the quote directly.
+It checks again when you confirm. Stale or incomplete pricing, changed
+quantities or an excessive price can stop the purchase. Review the reason,
+scan again if needed, and use the new recommendation before requesting a
+fresh quote. The game still requires your confirmation.
+
+Both CraftPlan limits can be disabled with `/cp roi off` and `/cp risk off`.
+Salvage Deals 1.8 also reads these limits and keeps any stricter local floor.
+The game's own buy controls and unrelated addons remain outside these guards.
+See the [Nightscape Pants replay](NIGHTSCAPE_REPLAY.md) for a worked example.
 
 ### Spend ceiling
 
@@ -388,50 +398,21 @@ amount. There are two rows, both optional and both **cash** limits:
   whole-stack buyout is shared across the batch).
 - **Total cap** caps the whole batch's checkout.
 
-`0` means no cap on that row. The recommendation above the table then becomes
-the **largest batch that satisfies both caps**, still limited by your gold and
-the listings:
-
-```
-You buy 78 crafts for 94g 59s
-You sell the disenchant materials for 125g 55s
-You make 30g 96s in profit
-```
-
-Neither cap charges for materials already in your bags: per-craft 1g 58s with
-the total at 0 lets a large batch of cheap-to-restock crafts through, while a
-total of 50g stops the batch at 50g even if each craft is cheap. Click the
-sentences to use that count. `/cp ceiling total 50` changes only the total row,
-`/cp ceiling per 1 58` changes only the per-craft row, and `/cp ceiling off`
-clears both.
+`0` means no cap on that row. With protection enabled, CraftPlan picks
+the most profitable qualifying quantity within both limits and your wallet.
+With both protections off, a ceiling selects the largest affordable count.
+Use `/cp ceiling total 50` to change the batch limit, `/cp ceiling per 1 58`
+to change the per-craft limit, or `/cp ceiling off` to clear both.
 
 ### Owned materials are free
 
-Tick **Owned mats free** (next to the ceiling) to decide the best batch on
-**cash** instead of replacement value. Reagents you already own are free up to
-the amount the batch consumes — extra stock you happen to hold is simply not part
-of the sum — and only the shortfall you must buy is charged:
-
-```
-You buy 120 crafts for 0c
-You sell the crafted items for 18g 40s
-You make 18g 40s in profit
-```
-
-That can turn a batch that looks unprofitable at market prices into the right one
-to make. It works with the ceiling: the ceiling batch is chosen and priced the
-same way, so its "you buy ... for" is the real checkout. **Owned** means the bags,
-the bank when the plan counts it, the mailbox (even when **Check mail** is off)
-and your own active auctions. The auction part is the snapshot from the last
-visit to the Auction house's Auctions tab; listings that sold or expired are not
-stock any more, so they do not count.
-
-The switch applies to the whole window: the three sentences and the
-**CURRENT PLAN** spend are cash, while the materials figure beside the spend is
-still the full replacement value.
-
-
-
+**Owned mats free** shows the cash left from sales after paying for missing
+materials. The rows say **cash** because this excludes previous payments.
+Available stock in this view includes bags, enabled bank stock, mail and
+the last snapshot of active auctions. The Cost figure still shows the cost
+of the materials. Protected recommendations, purchase checks and History
+always include material costs. With both protections off this option also
+changes the recommendation to use cash.
 
 ## Taking a batch from the mail
 
@@ -688,87 +669,34 @@ figure fell straight back to what it was before the buy.
 
 ## What a visit cost and returns (Session)
 
-Buying enough for 45 crafts has two numbers that only make sense together: what
-you paid, and what those 45 crafts are expected to pay back. The panel's session
-line shows both. Click the line (or run `/cp session`) for the window:
+Open `/cp session` for this visit or `/cp session history` for closed visits.
+The first auction purchase starts a visit. Closing the auction house files it.
 
-```
- This visit | History
- ----------------------------------------------------------------
- [icon] Green Lens                                          x45
-        Started 19:42  -  32m ago  -  13 purchases
- SPENT              512g 40s        13 purchases
- WILL RECEIVE      ~704g 10s        sell, 5% cut
- CASH PROFIT       +191g 70s        return minus spend
- BOUGHT THIS VISIT
- REAGENT                            QTY                 PAID
- | Jade                             x180            302g 40s
- | Thick Leather                    x300            210g 0s
- [ Scan prices ]                                        [ Close ]
-```
-
-A **visit** starts with your first purchase at the auction house and is filed
-when the auction house closes. Each purchase is booked from the auction house
-call itself, so it does not matter whether the click was the panel's Buy bar,
-the auction house's Buy button or Auctionator: one purchase, one line, counted
-the moment it happens.
-
-* **Spent** is cash - what the auction house actually charged. When the purchase
-  went through a quote this addon asked for, that is the exact total. A purchase
-  made another way has no quote on this side, so it is priced from the same
-  cheapest-first book the panel prices with and marked `~`. A purchase that
-  cannot be priced at all shows `?`; the total is then a lower bound and the
-  status line says so.
-* **Will receive** is what the visit's purchases can make, cashed out the better
-  way: the crafted item at its posting price, or its disenchant materials, after
-  the auction house cut. The batch is the **scarcest reagent the visit bought**:
-  buy three reagents for 45 crafts and it reads 45; buy half the leather today
-  and it shows the crafts that half covers, with the next visit showing the
-  rest. A reagent that was already in your bags does not shrink it, because the
-  visit did not have to buy that one. Raising the craft count above what was
-  bought does not invent crafts - the return is capped at the batch. It is a
-  projection, not a payment: the items still have to sell.
-* **Cash profit** is the return minus the spend. It excludes earlier purchases
-  already in your bags. If any purchase is unpriced or the visit cannot be
-  matched to a recipe, cash profit stays unknown and contributes nothing to
-  the history profit total.
-
-A `~` on the return means the figure rests on a table estimate, an old price, or
-a disenchant material with no price. The tooltip names the reason, the pre-cut
-total and the materials' value at today's prices.
-
-When the auction house closes, the same two numbers go to chat once:
-
-```
-CraftPlan Session: Green Lens x45 - spent 512g 40s - returns 704g 10s - cash +191g 70s
-```
+* **AH paid** records the commodity purchases, including their actual quoted
+  totals when you buy through CraftPlan. Purchases from other controls may
+  have only an estimate from the scanned listings. A tilde marks an estimate,
+  and a question mark means a value is unknown.
+* **Craft cost** includes the materials consumed by the covered crafts,
+  including vendor supplies. A later CraftPlan vendor purchase for the
+  matching visit replaces the corresponding allowance. Excess stock from
+  an indivisible bundle is left in inventory.
+* **Return** projects proceeds at the current posting prices after the AH
+  cut using the same selling and disenchant calculations as Profit. A visit
+  that bought enough for 25 of 45 crafts shows `25/45` and projects 25 crafts.
+* **Net profit** subtracts craft cost from the projected return. Actual
+  disenchant yields and eventual sale prices may differ.
 
 ### History
 
-The **History** tab is a row per closed visit, newest first, with the numbers
-frozen at the close - today's prices cannot retroactively change what last
-Tuesday's visit cost:
+Hover a row to see the original AH spend, supplies, expected return and
+ROI. Later scans leave filed visits unchanged. The most recent older visit
+can be reconstructed when its saved recipe and purchase details match.
+Its cost is marked as estimated. Older visits without a recoverable cost
+retain their AH payments and are excluded from net profit. A visit with a
+changed recipe keeps its spend without projecting unrelated output.
 
-```
- 3 visits  -  spent 712g 40s  -  returned 855g 0s  -  cash +222g 60s
- 2 of 3 visits priced  -  newest first
- WHEN        RECIPE          CRAFTS    SPENT    RETURN    RESULT
- Tue 19:42   Green Lens          45  512g 40s  704g 10s  +191g 70s
- Mon 21:10   Green Lens          30  120g 0s   150g 90s   +30g 90s
- Sun 18:02   Thick Leather       60   80g 0s        -         -
-```
-
-Hover a row for the cut, the pre-cut total, what the materials were worth and
-the purchases behind it. A visit that bought part of a batch shows the crafts it
-covered of the plan it was buying for - `25/45` - so a batch split over two
-visits adds up instead of claiming its whole return twice. **Clear history**
-forgets the filed visits; the visit in progress and the plan are untouched.
-History is per character and kept for 120 days or 40 visits, whichever comes
-first.
-
-A visit whose recipe changed before it closed keeps its spend but no return: it
-is never paired with another recipe's output. The row says so, and the return
-reads `-` rather than a number that was never bought for.
+**Clear history** forgets filed visits and leaves the open visit and plan
+in place. Each character keeps up to 40 visits for up to 120 days.
 
 ## Following the count
 
@@ -815,6 +743,8 @@ World of Warcraft\_forever_\Interface\AddOns\CraftPlan\
 | `/cp ceiling 1 58` | cap the spend per craft at 1g 58s (both rows optional) |
 | `/cp ceiling total 50` | cap the whole batch at 50g |
 | `/cp ceiling off` | clear both ceilings |
+| `/cp roi 10` | require 10% ROI on additional crafts and the batch |
+| `/cp risk 10` | allow up to 10% of scanned profit to be lost |
 | `/cp cut 5` | auction house cut used by the profit estimate |
 | `/cp mail` | open the mailbox batch window |
 | `/cp de` | disenchant window for the crafted item |
@@ -921,18 +851,10 @@ children, the AH state (`open=`, `quote=`, `waiting=`) and the computed bill.
   average: real yields are random, and a table estimate is replaced by measured
   casts as soon as CraftPlan has watched one. The disenchant route also needs an
   enchanter; the window warns if the current character has no Enchanting.
-* **Spend ceiling** has a **per-craft** row and a **total** row, both in cash:
-  they compare each craft's / the batch's missing-materials checkout
-  (whole-stack buyouts included), not the replacement value of materials you
-  already hold. While a cap is on, the recommendation is the largest batch that
-  satisfies both; it may still lose money on the sale, and the tooltip says what
-  the most profitable batch would be. Your gold caps the batch either way.
-* **Owned materials free** switches the whole Profit window to cash: the three
-  sentences, the CURRENT PLAN spend and the ceiling charge only the shortfall,
-  with bags, bank (when enabled), mailbox and the last owned-auction snapshot as
-  stock. Reopen the Auctions tab to refresh that snapshot; sold and expired
-  listings are not counted. The materials figure still shows the full
-  replacement value beside the cash spend.
+* **Spend ceilings** limit checkout, including whole-stack buyouts. The
+  protected recommendation maximizes profit within those limits. The
+  **Owned mats free** cash view cannot override purchase protection.
+
 * **Session spend** is cash spent at the auction house, so it counts only what
   was actually charged: materials already in your bags are not in it, and a
   purchase that could not be priced shows `?` instead of being guessed at. It is

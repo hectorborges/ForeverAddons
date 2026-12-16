@@ -43,6 +43,7 @@ local scan = {
     total = 0,
     done = 0,
     failed = 0,
+    noListings = 0,
     currentID = nil,
     currentName = nil,
     startedAt = 0,
@@ -89,6 +90,43 @@ function Prices:Set(itemID, record, source)
     ns.Events:Fire(ns.EVENT.PRICES_UPDATED, itemID)
 end
 
+-- Summaries contain the minimum and the total across every price. Only
+-- the first unit is known to be available at the minimum.
+function Prices:Vendor(itemID)
+    local cp = _G.CraftPlanPricing
+    if cp and cp.VendorPrice then return cp.VendorPrice(itemID) end
+end
+
+function Prices:Input(itemID, count)
+    local unit, exact, bundle, stock = self:Vendor(itemID)
+    if unit and unit > 0 and stock ~= 0 then
+        local filled = math.min(stock or count, count)
+        return unit * count, filled, unit, filled < count, true, not exact
+    end
+    return self:Depth(itemID, count)
+end
+
+function Prices:Consume(itemID, count)
+    local record = self:Get(itemID)
+    if not record or not record.levels then return end
+    local left = count
+    while left > 0 and record.levels[1] do
+        local level = record.levels[1]
+        local taken = math.min(left, level.qty)
+        left, level.qty = left - taken, level.qty - taken
+        if level.qty == 0 then table.remove(record.levels, 1) end
+    end
+    if record.levels[1] then
+        record.low = record.levels[1].price
+        record.units = math.max(0, (record.units or 0) - count)
+        record.median, record.mean = nil, nil
+    else
+        self:Book()[itemID] = nil
+    end
+    ns.Events:Fire(ns.EVENT.PRICES_UPDATED, itemID)
+    ns:QueueRebuild()
+end
+
 --- Cost of buying `quantity` units, walking the ladder cheapest first.
 -- @return cost, filled, averageUnit, thin
 function Prices:Depth(itemID, quantity)
@@ -98,6 +136,7 @@ function Prices:Depth(itemID, quantity)
         return nil, 0, nil, true
     end
 
+    if record.summary and quantity > 1 then return nil, 1, nil, true end
     local cost, remaining = 0, quantity
     for _, level in ipairs(record.levels) do
         if remaining <= 0 then break end
@@ -130,7 +169,7 @@ end
 -- @return units, cost
 function Prices:Affordable(itemID, maxUnit)
     local record = self:Get(itemID)
-    if not record or not record.levels then return 0, 0 end
+    if not record or not record.levels or record.summary then return 0, 0 end
     maxUnit = tonumber(maxUnit) or 0
     if maxUnit <= 0 then return 0, 0 end
 
@@ -370,6 +409,8 @@ function Prices:State()
         total = scan.total,
         done = scan.done,
         failed = scan.failed,
+        noListings = scan.noListings,
+        browseCount = scan.browseCount,
         currentID = scan.currentID,
         currentName = scan.currentName,
         startedAt = scan.startedAt,
@@ -398,11 +439,16 @@ local function finish(reason)
     elseif reason == "unsupported" then
         ns:Notify("This client does not expose the auction house search API.", "error")
     else
-        local text = ("Scan finished: %d of %d items priced"):format(scan.done, scan.total)
-        if scan.failed > 0 then
-            text = text .. (", %d unavailable"):format(scan.failed)
-        end
-        ns:Notify(text .. ".", "good")
+        -- A fast scan can be followed by a search for only its gaps. Keep
+        -- the successful browse count visible when those items are unlisted.
+        local text = scan.browseCount and ("%d browse prices, %d/%d extra prices"):format(
+            scan.browseCount, scan.done, scan.total)
+            or ("%d/%d items priced"):format(scan.done, scan.total)
+        local errors = scan.failed - scan.noListings
+        if scan.noListings > 0 then text = text .. (", %d without buyouts"):format(scan.noListings) end
+        if errors > 0 then text = text .. (", %d searches failed"):format(errors) end
+        local warn = errors > 0 or scan.done + (scan.browseCount or 0) == 0
+        ns:Notify(text .. ".", warn and "warn" or "good")
         ns:DB().meta.scans = (ns:DB().meta.scans or 0) + 1
         ns:DB().meta.lastScan = time()
     end
@@ -437,9 +483,12 @@ local function fail(reason)
     active = nil
     activeToken = activeToken + 1
     if item then
+        local previous = Prices:Get(item.itemID)
+        if previous then previous.failed = true end
         keyWaits[item.itemID] = nil
         if scan.running then
             scan.failed = scan.failed + 1
+            if reason == "no_listings" then scan.noListings = scan.noListings + 1 end
             if scan.currentID == item.itemID then
                 scan.currentID = nil
                 scan.currentName = nil
@@ -564,6 +613,8 @@ Advance = function()
         keyWaits[itemID] = nil
     end
 
+    local previous = Prices:Get(itemID)
+    if previous then previous.failed = true end
     scan.failed = scan.failed + 1
     scan.currentID, scan.currentName = nil, nil
     fireState()
@@ -578,7 +629,7 @@ end
 -- Public scan API
 --------------------------------------------------------------------------------
 
-function Prices:Enqueue(itemIDs, mode)
+function Prices:Enqueue(itemIDs, mode, browseCount)
     if not itemIDs or #itemIDs == 0 then
         ns:Notify("Nothing to price - every material already has a fresh price. /sd scan all forces a full refresh.", "warn")
         return false
@@ -597,10 +648,13 @@ function Prices:Enqueue(itemIDs, mode)
     end
 
     if mode == "replace" or not scan.running then
+        self.generation = (self.generation or 0) + 1
         scan.queue = {}
         scan.total = 0
         scan.done = 0
         scan.failed = 0
+        scan.noListings = 0
+        scan.browseCount = browseCount
         scan.cancelled = false
         scan.startedAt = GetTime()
         scan.running = true
@@ -743,6 +797,9 @@ local function onResults(source, payload, itemKey)
         -- A search the player started: keep it as a free price, but a partial
         -- result must never overwrite a complete one.
         local existing = Prices:Get(itemID)
+        -- A single-auction lookup for a pending buy supplies the live
+        -- listing. It must not replace the scan used for comparison.
+        if ns.Purchase and ns.Purchase.awaiting and ns.Purchase.awaiting.itemID == itemID then return end
         if not existing or record.complete or not existing.complete then
             store(itemID, record, "passive")
         end

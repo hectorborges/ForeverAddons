@@ -4,6 +4,7 @@ local ns = { DB = function() return store end, RequestRefresh = function() end }
 function GetTime() return 123 end
 function time() return 1000 end
 assert(loadfile("Price.lua"))("CraftPlan", ns)
+assert(loadfile("Market.lua"))("CraftPlan", ns)
 ns.Auction = {Describe = function() return false, {itemID=77} end}
 -- Bid-only listing, 250 expensive buyouts, then the best-priced stack.
 -- Total buyout order and unit price order can differ.
@@ -37,4 +38,8 @@ unit, quantity = ns.Price:Listing({quantity=20, unitPrice=5, numOwnerItems=7}, t
 assert(unit == 5 and quantity == 13)
 assert(not ns.Price:Listing({quantity=3, unitPrice=5, numOwnerItems=3}, true))
 assert(not ns.Price:Listing({quantity=3, buyoutAmount=50, containsAccountItem=true}, false))
+-- A larger buyout with a lower unit price comes first, even on reload.
+saved[77] = { levels={{55,1,55},{3,20,60}}, at=time(), unitBuyouts=true }
+ns.Price:Restore()
+assert(ns.Price:UnitPrice(77)==3 and ns.Price:CostFor(77,2)==60)
 print("auction book checks passed")

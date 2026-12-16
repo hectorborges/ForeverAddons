@@ -193,13 +193,13 @@ function tests.apply_recommended_quantity_in_profit_window()
         if type(control.text) == "string" then
             if control.text:find("You buy ", 1, true) then buyLine = control.text end
             if control.text:find("You sell ", 1, true) then sellLine = control.text end
-            if control.text:find("You make ", 1, true) then profitLine = control.text end
+            if control.text:find("Cash after new purchases", 1, true) then profitLine = control.text end
             if control.text:find("CURRENT PLAN", 1, true) then planLine = control.text end
         end
     end
     assert(buyLine and buyLine:find("4 crafts", 1, true), tostring(buyLine))
     assert(sellLine and sellLine:find("crafted items", 1, true), tostring(sellLine))
-    assert(profitLine and profitLine:find("in profit", 1, true), tostring(profitLine))
+    assert(profitLine and profitLine:find("60c", 1, true), tostring(profitLine))
     assert(planLine and planLine:find("SPEND", 1, true), tostring(planLine))
 
     -- The total row caps the whole batch on its own.

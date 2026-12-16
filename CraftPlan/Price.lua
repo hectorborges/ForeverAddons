@@ -184,6 +184,10 @@ function Price:Restore()
                     end
                 end
                 if #levels > 0 then
+                    table.sort(levels, function(a, b)
+                        if a[1] == b[1] then return a[2] < b[2] end
+                        return a[1] < b[1]
+                    end)
                     self.books[itemID] = {
                         commodity = book.commodity and true or false,
                         levels = levels,
@@ -223,30 +227,9 @@ function Price:CostFor(itemID, quantity, auctionOnly)
     local book = self:Known(itemID)
     if not book then return nil end
 
-    local remaining, cost = quantity, 0
-    for _, level in ipairs(book.levels) do
-        local unit, available = level[1], level[2]
-        if available and available > 0 then
-            if book.commodity then
-                local take = math.min(remaining, available)
-                cost = cost + take * unit
-                remaining = remaining - take
-            else
-                -- Whole stacks: the stack's total is what gets paid.
-                cost = cost + (level[3] or unit * available)
-                remaining = remaining - available
-            end
-            if remaining <= 0 then break end
-        end
-    end
-
-    local partial = false
-    if remaining > 0 then
-        partial = true
-        cost = cost + remaining * book.levels[#book.levels][1]
-    end
-
-    return cost, partial
+    local cash, covered, complete, last = ns.Market:Fill(book.levels, book.commodity, quantity)
+    if not last then return nil end
+    return cash + math.max(0, quantity - covered) * last, not complete
 end
 
 --- Is this priced by a vendor rather than by the auction house?
@@ -287,6 +270,9 @@ function Price:Stop(reason)
     self.waiting = nil
     self.scanning = false
     self.queue = {}
+    if reason == "done" and ns.Profit and ns.Profit.RememberScan then
+        ns.Profit:RememberScan()
+    end
 
     -- A finished scan can hand over to something that must not run while the
     -- auction house is still answering us (Auctionator's own search).
@@ -318,6 +304,7 @@ function Price:Scan(itemIDs, saleIDs)
     if #queue == 0 then return end
 
     self.queue = queue
+    self.scanID = (self.scanID or 0) + 1
     self.lastScanAt = GetTime()
     if not self.ticker and C_Timer and C_Timer.NewTicker then
         self.scanning = true

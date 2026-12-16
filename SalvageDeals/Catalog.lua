@@ -26,6 +26,7 @@ local records = {}               -- [recipeID] = runtime record
 local ordered = {}               -- array of runtime records, stable order
 local reagentUse = {}            -- itemID -> how many candidates need it
 local reagentList = {}           -- sorted array of itemIDs
+local usedItems = {}             -- itemID -> true when a row reads it at all
 local built = false
 
 -- The feed files every Season of Discovery recipe under this category, and the
@@ -162,7 +163,7 @@ end
 --------------------------------------------------------------------------------
 
 function Catalog:Build()
-    records, ordered, reagentUse = {}, {}, {}
+    records, ordered, reagentUse, usedItems = {}, {}, {}, {}
     built = true
 
     local client = ns:ClientRecipes()
@@ -226,6 +227,14 @@ function Catalog:Build()
     local priceUnavailable = settings.inGameOnly == false
     local sodRealm = ns:IsSoDRealm()
     for _, record in ipairs(ordered) do
+        -- Every item a row reads: the output, and every item a reagent slot
+        -- accepts.  The client announces any item it caches, group gear and
+        -- quest rewards included, and only these can change a row.
+        usedItems[record.itemID] = true
+        for _, slot in ipairs(record.reagents) do
+            for _, id in ipairs(slot.ids) do usedItems[id] = true end
+        end
+
         local item = ns:Item(record.itemID)
         local counts = priceUnavailable
             or (record.available ~= false
@@ -271,6 +280,14 @@ function Catalog:ReagentIDs()
     return reagentList
 end
 
+--- Is this item part of anything the ranking reads?  Item info arrives for
+--- every item the client caches, and a pass over the catalogue is not worth
+--- starting for an item no row mentions.
+function Catalog:UsesItem(itemID)
+    if not built then self:Build() end
+    return usedItems[tonumber(itemID) or 0] == true
+end
+
 --- Every item the price book wants: reagents first (they decide the cost),
 --- then the disenchant materials that no recipe consumes.
 function Catalog:PricePlan(onlyMissing, materialsOnly)
@@ -294,7 +311,7 @@ function Catalog:PricePlan(onlyMissing, materialsOnly)
     -- and a crafted item can also be another recipe's reagent.
     -- records is keyed by recipe ID, so ipairs must use the dense list.
     local settings = ns:Settings()
-    if not materialsOnly and settings.showBuys ~= false then
+    if not materialsOnly and (settings.view == "discover" or settings.showBuys ~= false) then
         for _, record in ipairs(ordered) do
             local itemID = record.itemID
             if itemID and not seen[itemID] then

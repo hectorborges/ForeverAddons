@@ -24,7 +24,7 @@ local DETAIL_H = 146          -- height with four rows: the smallest the panel g
 local DETAIL_ROWS = 8         -- every recipe in the catalogue fits (the widest has 8)
 local DETAIL_ROW_H = 18
 local DETAIL_HEAD = 48        -- summary line, then the column headers
-local DETAIL_TAIL = 26        -- footer line and the action buttons
+local DETAIL_TAIL = 48        -- batch projection and the action buttons
 local ROW_H = 22
 local MIN_W = 900
 local MIN_H = 600
@@ -47,14 +47,15 @@ local SHORT_PROFESSION = {
 local COLUMNS = {
     { key = "rank",   label = "#",          width = 26,  align = "LEFT" },
     { key = "item",   label = "CRAFTED ITEM", width = 250, align = "LEFT", sort = "name" },
-    { key = "prof",   label = "PROFESSION", width = 104, align = "LEFT" },
-    { key = "kind",   label = "KIND",       width = 46,  align = "LEFT", sort = "kind" },
-    { key = "cost",   label = "COST",       width = 86,  align = "RIGHT", sort = "cost" },
-    { key = "value",  label = "DE VALUE",   width = 88,  align = "RIGHT", sort = "value" },
-    { key = "profit", label = "PROFIT",     width = 98,  align = "RIGHT", sort = "profit" },
-    { key = "margin", label = "MARGIN",     width = 74,  align = "RIGHT", sort = "margin" },
-    { key = "best",   label = "BEST",       width = 50,  align = "RIGHT", sort = "best" },
-    { key = "dot",    label = "",           width = 14,  align = "LEFT" },
+    { key = "prof",   label = "PROFESSION", width = 94,  align = "LEFT" },
+    { key = "kind",   label = "KIND",       width = 44,  align = "LEFT", sort = "kind" },
+    { key = "cost",   label = "COST",       width = 76,  align = "RIGHT", sort = "cost" },
+    { key = "value",  label = "DE NET",     width = 77,  align = "RIGHT", sort = "value" },
+    { key = "profit", label = "PROFIT",     width = 80,  align = "RIGHT", sort = "profit" },
+    { key = "margin", label = "MARGIN",     width = 63,  align = "RIGHT", sort = "margin" },
+    { key = "best",   label = "BEST",       width = 46,  align = "RIGHT", sort = "best" },
+    { key = "gph",    label = "GOLD/H",     width = 70,  align = "RIGHT", sort = "gph" },
+    { key = "dot",    label = "",           width = 25,  align = "LEFT" },
 }
 
 --------------------------------------------------------------------------------
@@ -63,13 +64,17 @@ local COLUMNS = {
 
 local function ColumnLayout(width)
     local fixed = 0
+    local compact = width < 755
     for _, column in ipairs(COLUMNS) do
-        if column.key ~= "item" then fixed = fixed + column.width end
+        if column.key ~= "item" and not (compact and column.key == "prof") then
+            fixed = fixed + column.width
+        end
     end
     local itemWidth = math.max(140, width - fixed)
     local positions, x = {}, 0
     for _, column in ipairs(COLUMNS) do
         local columnWidth = (column.key == "item") and itemWidth or column.width
+        if compact and column.key == "prof" then columnWidth = 0 end
         positions[column.key] = { x = x, width = columnWidth }
         x = x + columnWidth
     end
@@ -108,7 +113,7 @@ local function GetTooltip()
 
     local tip = CreateFrame("Frame", "SalvageDealsTooltip", UIParent)
     tip:SetFrameStrata("TOOLTIP")
-    tip:SetSize(280, 60)
+    tip:SetSize(360, 60)
     tip:EnableMouse(false)
     Theme.Skin(tip, { corners = false, sheenHeight = 24 })
     tip:Hide()
@@ -119,7 +124,7 @@ local function GetTooltip()
     tip.title:SetPoint("TOPRIGHT", -10, -8)
     tip.title:SetTextColor(Theme.RGBA(C.goldBright))
 
-    for index = 1, 22 do
+    for index = 1, 30 do
         local line = Theme.Label(tip, "", Theme.font.body)
         line:SetPoint("TOPLEFT", 10, 0)
         line:SetPoint("TOPRIGHT", -10, 0)
@@ -241,6 +246,9 @@ local function CreateRow(parent)
     row.best = Theme.Label(row, "", Theme.font.body, C.textDim)
     row.best:SetJustifyH("RIGHT")
 
+    row.gph = Theme.Label(row, "", Theme.font.body, C.textDim)
+    row.gph:SetJustifyH("RIGHT")
+
     row.dot = row:CreateTexture(nil, "ARTWORK")
     row.dot:SetSize(6, 6)
     row.dot:SetColorTexture(1, 1, 1, 1)
@@ -315,18 +323,15 @@ function UI:LayoutRow(row, width, positions)
 
     row.name:ClearAllPoints()
     row.name:SetPoint("LEFT", row, "LEFT", positions.item.x + 24, 0)
-    local entry = row.row
-    if type(entry) ~= "table" then entry = nil end
-    local suffix = (entry and entry.itemLevel) and ("· " .. entry.itemLevel) or ""
-    row.itemLevel:SetText(suffix)
-    local nameWidth = math.max(60, itemPos.width - 90)
-    row.name:SetWidth(nameWidth)
+    row.showLevel = itemPos.width >= 215
+    row.name:SetWidth(itemPos.width - (row.showLevel and 62 or 28))
     row.itemLevel:ClearAllPoints()
     row.itemLevel:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
 
     row.prof:ClearAllPoints()
     row.prof:SetPoint("LEFT", row, "LEFT", positions.prof.x, 0)
-    row.prof:SetWidth(positions.prof.width - 4)
+    row.prof:SetShown(positions.prof.width > 0)
+    row.prof:SetWidth(math.max(1, positions.prof.width - 4))
 
     row.kind:ClearAllPoints()
     row.kind:SetPoint("LEFT", row, "LEFT", positions.kind.x, 0)
@@ -355,6 +360,10 @@ function UI:LayoutRow(row, width, positions)
     row.best:SetPoint("RIGHT", row, "LEFT", positions.best.x + positions.best.width - 2, 0)
     row.best:SetWidth(positions.best.width)
 
+    row.gph:ClearAllPoints()
+    row.gph:SetPoint("RIGHT", row, "LEFT", positions.gph.x + positions.gph.width - 2, 0)
+    row.gph:SetWidth(positions.gph.width - 3)
+
     row.dot:ClearAllPoints()
     row.dot:SetPoint("LEFT", row, "LEFT", positions.dot.x + 4, 0)
 end
@@ -378,17 +387,20 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
     row.icon:SetItem(entry.itemID)
 
     local r, g, b = ns.QualityColor(entry.quality)
-    row.name:SetText(Truncate(entry.name or "?", math.floor((positions.item.width - 90) / 6.2)))
+    row.name:SetText(Truncate(entry.name or "?", math.floor(row.name:GetWidth() / 6.2)))
+    row.itemLevel:SetText(row.showLevel and entry.itemLevel and ("· " .. entry.itemLevel) or "")
     row.name:SetTextColor(r, g, b)
 
     row.prof:SetText(SHORT_PROFESSION[entry.profession] or entry.profession or "")
 
     local buying = entry.kind == "buy"
-    row.kind:SetText(buying and "Buy" or "Craft")
+    local unknown = not buying and ns:Settings().view == "discover" and entry.recipe.learned ~= true
+    row.kind:SetText(buying and "Buy" or unknown and "Craft?" or "Craft")
     row.kind:SetTextColor(Theme.RGBA(buying and C.goldDim or C.textFaint))
 
-    row.cost:SetText(ns.Money(entry.cost))
-    row.cost:SetTextColor(Theme.RGBA(entry.costComplete and C.text or C.amber))
+    row.cost:SetText(entry.flags.short and "Short" or entry.flags.summary and "Verify"
+        or (entry.costComplete and ns.Money(entry.cost) or "?"))
+    row.cost:SetTextColor(Theme.RGBA(entry.costComplete and not entry.flags.verifyBuy and C.text or C.amber))
 
     if entry.value then
         local amber = (ns:Settings().view ~= "vendor") and entry.flags.dePartial
@@ -399,7 +411,7 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
         row.value:SetTextColor(Theme.RGBA(C.textFaint))
     end
 
-    if entry.profit then
+    if entry.profit and entry.costComplete then
         row.profit:SetText(ns.MoneySigned(entry.profit))
         local color = (entry.profit >= 0) and C.green or C.red
         row.profit:SetTextColor(Theme.RGBA(color))
@@ -413,8 +425,13 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
         row.profit:SetTextColor(Theme.RGBA(C.textFaint))
     end
 
-    if entry.margin then
-        row.margin:SetText(ns.Percent(entry.margin))
+    local marginText = entry.margin and (math.abs(entry.margin) < 1 and ("%.2f%%"):format(100*entry.margin)
+        or ns.Percent(entry.margin))
+    if entry.limitIssue then
+        row.margin:SetText(marginText and entry.costComplete and ("! " .. marginText) or "! Limit")
+        row.margin:SetTextColor(Theme.RGBA(C.amber))
+    elseif entry.margin and entry.costComplete then
+        row.margin:SetText(marginText)
         local color = (entry.margin >= 0) and C.greenDim or C.red
         row.margin:SetTextColor(Theme.RGBA(color))
     else
@@ -424,7 +441,7 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
 
     -- BEST: profit times margin, as a score out of the best row on screen, so
     -- the column compares the rows you are actually looking at.
-    if entry.best and self.maxBest and self.maxBest > 0 then
+    if entry.best and entry.costComplete and self.maxBest and self.maxBest > 0 then
         local score = ns.Clamp(entry.best / self.maxBest, 0, 1)
         row.best:SetText(tostring(math.floor(score * 100 + 0.5)))
         local color = (score >= 0.75 and C.green) or (score >= 0.40 and C.gold) or C.textDim
@@ -434,6 +451,15 @@ function UI:FillRow(row, entry, index, positions, maxProfit)
         row.best:SetTextColor(Theme.RGBA(C.textFaint))
     end
 
+    local rate = entry.gph or entry.previewGph
+    if rate then
+        local fmt = math.abs(rate) >= 1000 and "%.0fg" or "%.2fg"
+        row.gph:SetText((entry.previewGph and "~" or "") .. fmt:format(rate))
+        row.gph:SetTextColor(Theme.RGBA(entry.previewGph and C.amber or rate >= 0 and C.greenDim or C.red))
+    else
+        row.gph:SetText("-")
+        row.gph:SetTextColor(Theme.RGBA(C.textFaint))
+    end
     row.dot:SetColorTexture(Theme.RGBA(CONFIDENCE_COLOR[entry.confidence or 1] or C.amber))
 
     if self.selectedEntry ~= nil and row.row == self.selectedEntry then
@@ -448,6 +474,12 @@ end
 --------------------------------------------------------------------------------
 -- Tooltip content
 --------------------------------------------------------------------------------
+
+local function DEAmounts(gross, net)
+    local grossText = ns.MoneyExact(gross):gsub("^0g ", "")
+    local netText = ns.MoneyExact(net):gsub("^0g ", "")
+    return ("%s gross - %g%% AH = %s net"):format(grossText, (ns:Settings().cut or ns.DEFAULT_CUT)*100, netText)
+end
 
 function UI:ShowRowTooltip(row)
     local entry = row.row
@@ -464,14 +496,37 @@ function UI:ShowRowTooltip(row)
     if entry.made and entry.made > 1 then
         add(("makes %s per craft"):format(entry.made), C.textDim)
     end
+    if entry.kind == "craft" and entry.recipe.learned ~= true and ns:Settings().view == "discover" then
+        add("Craft? Open this profession to confirm the recipe.", C.amber)
+    end
+    if entry.limitIssue then
+        add("! " .. entry.limitIssue .. ". Purchase limits still apply.", C.amber)
+    end
     add(" ", C.text, 6)
 
+    if entry.flags.summary then
+        if entry.previewGph then
+            add(("~%.2fg/hour if every input costs its minimum."):format(entry.previewGph), C.amber)
+            add(("Optimistic cost %s, profit %s per craft."):format(
+                ns.MoneyExact(entry.cost), ns.MoneyExact(entry.profit)), C.textDim)
+        end
+        add("Select the row and Verify for actual price tiers.", C.amber)
+        return self:ShowTooltip(row, entry.name, lines)
+    end
     add(("Cost   %s"):format(ns.MoneyExact(entry.cost)), C.text)
+    if entry.flags.verifyBuy then
+        add("One auction minimum. Click Verify to check supply.", C.amber)
+    end
+    if entry.gph then
+        add(("%.2fg/hour at %.2f sec per %s"):format(entry.gph, entry.seconds,
+            entry.kind == "buy" and "purchase" or "craft"), C.goldBright)
+        add("Estimate at this price. Supply and sales can vary.", C.textFaint)
+    end
     if entry.breakEven and entry.breakEven > 0 then
         local floor = entry.marginFloor or 0
         if entry.stopPrice and floor > 0 then
-            add(("Stop buying over   %s   (%d%% margin)"):format(
-                ns.MoneyExact(entry.stopPrice), ns.Round(floor * 100)), C.goldBright)
+            add(("Stop buying over   %s   (%g%% margin)"):format(
+                ns.MoneyExact(math.floor(entry.stopPrice + 1e-7)), floor * 100), C.goldBright)
             add(("    break-even   %s"):format(ns.MoneyExact(entry.breakEven)), C.textFaint, 11)
         else
             add(("Do not pay over   %s"):format(ns.MoneyExact(entry.breakEven)), C.goldDim)
@@ -514,9 +569,7 @@ function UI:ShowRowTooltip(row)
                 ns.Money(entry.sellNet), ns.MoneySigned(entry.sellProfit)), C.textDim)
         end
     elseif entry.deNet then
-        local cut = ns:Settings().cut or ns.DEFAULT_CUT
-        add(("Disenchant   %s net  (after %g%% auction house cut)"):format(
-            ns.MoneyExact(entry.deNet), cut * 100), C.text)
+        add("DE   " .. DEAmounts(entry.deGross, entry.deNet), C.text)
         if entry.salvager then
             add(("    Arcane Salvager (%g%% chance of one extra dust or essence)"):format(
                 (entry.salvagerBonus or 0.5) * 100), C.textFaint, 11)
@@ -531,6 +584,9 @@ function UI:ShowRowTooltip(row)
             and ("measured from %d casts"):format(entry.deEstimate.samples or 0)
             or ("Classic table · iLvl %s"):format(entry.deEstimate and entry.deEstimate.range or "?")
         add("    " .. source, C.textFaint, 11)
+        if entry.deEstimate and entry.deEstimate.sampleNote then
+            add("    " .. entry.deEstimate.sampleNote, C.textFaint, 11)
+        end
         local note = entry.deEstimate and entry.deEstimate.note
         if note then
             add("    " .. Truncate(note, 64), C.textFaint, 11)
@@ -590,6 +646,28 @@ local function CreateDetail(parent)
 
     detail.summary = Theme.Label(detail, "", Theme.font.body, C.text)
     detail.summary:SetPoint("TOPLEFT", 2, -10)
+    detail.summary:SetPoint("RIGHT", detail, "RIGHT", -252, 0)
+    detail.summary:SetJustifyH("LEFT")
+    detail.verify = Theme.Button(detail, "Verify", 72, 20)
+    detail.verify:SetPoint("TOPRIGHT", -2, -5)
+    detail.verify:SetScript("OnClick", function() ns.Plan:Verify(UI.selectedEntry) end)
+    detail.useBest = Theme.Button(detail, "Use best", 95, 20)
+    detail.useBest:SetPoint("RIGHT", detail.verify, "LEFT", -6, 0)
+    detail.useBest:SetScript("OnClick", function()
+        if not UI.selectedEntry or not UI.bestDeal then return end
+        ns.Plan:Select(UI.selectedEntry, UI.bestDeal.count)
+        UI:RefreshDetail()
+    end)
+    detail.single = Theme.Button(detail, "x1", 62, 20)
+    detail.single:SetPoint("RIGHT", detail.useBest, "LEFT", -6, 0)
+    detail.single:SetScript("OnClick", function()
+        if UI.selectedEntry then ns.Plan:Select(UI.selectedEntry, 1, true) end
+        UI:RefreshDetail()
+    end)
+    detail.batch = Theme.Label(detail, "", Theme.font.body, C.text)
+    detail.batch:SetPoint("BOTTOMLEFT", 2, 29)
+    detail.batch:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+    detail.batch:SetJustifyH("LEFT")
 
     detail.leftHeader = Theme.Label(detail, "MATERIALS  ·  cost to buy", Theme.font.body, C.goldDim)
     detail.leftHeader:SetPoint("TOPLEFT", 2, -32)
@@ -621,7 +699,7 @@ local function CreateDetail(parent)
 
         line:SetScript("OnClick", function(self)
             if self.clickItem and ns.Purchase then
-                ns.Purchase:Click(self.clickItem, self.clickCount or 1)
+                ns.Purchase:Click(self.clickItem, self.clickCount, UI.selectedEntry)
             end
         end)
         line:SetScript("OnEnter", function(self)
@@ -736,21 +814,30 @@ local function CreateMainFrame()
     local subtitle = Theme.Label(header, "craft it, break it, sell what falls out", Theme.font.body, C.textDim)
     subtitle:SetPoint("TOPLEFT", 55, -31)
 
-    local viewSalvage = Theme.Chip(header, "Salvage deals", 106)
-    viewSalvage:SetPoint("TOPLEFT", 54, -45)
+    local discover = Theme.Chip(header, "Discover G/H", 110)
+    discover:SetPoint("TOPLEFT", 54, -49)
+    discover:SetScript("OnClick", function() UI:ChangeView("discover") end)
+    discover:SetScript("OnEnter", function(self)
+        UI:ShowTooltip(self, "Find disenchant deals", {
+            {text = "Rank purchases and crafts by estimated gold/hour."},
+            {text = "Click again to clear search and show both routes."},
+            {text = "Your saved filters stay in Filtered DE."},
+            {text = "Purchase limits always apply.", color = C.gold},
+        })
+    end)
+    discover:SetScript("OnLeave", function() UI:HideTooltip() end)
+    frame.viewDiscover = discover
+    local viewSalvage = Theme.Chip(header, "Filtered DE", 98)
+    viewSalvage:SetPoint("TOPLEFT", discover, "TOPRIGHT", 6, 0)
     viewSalvage:SetScript("OnClick", function()
-        ns:SetSetting("view", "salvage")
-        UI:RefreshView()
-        UI:RefreshSidebar()
+        UI:ChangeView("salvage")
     end)
     frame.viewSalvage = viewSalvage
 
     local viewVendor = Theme.Chip(header, "Vendor flips", 98)
     viewVendor:SetPoint("TOPLEFT", viewSalvage, "TOPRIGHT", 6, 0)
     viewVendor:SetScript("OnClick", function()
-        ns:SetSetting("view", "vendor")
-        UI:RefreshView()
-        UI:RefreshSidebar()
+        UI:ChangeView("vendor")
     end)
     frame.viewVendor = viewVendor
 
@@ -763,6 +850,10 @@ local function CreateMainFrame()
     profitable:SetPoint("TOPRIGHT", -44, -31)
     profitable:SetJustifyH("RIGHT")
     header.profitable = profitable
+
+    header.scope = Theme.Label(header, "", Theme.font.body, C.goldDim)
+    header.scope:SetPoint("TOPRIGHT", -44, -53)
+    header.scope:SetJustifyH("RIGHT")
 
     local close = Theme.IconButton(header, 18)
     close:SetPoint("TOPRIGHT", -12, -12)
@@ -830,6 +921,66 @@ local function CreateMainFrame()
     end
     sidebar.salvagerCheck = salvager
 
+    -- A separate panel keeps stale filter controls out of the discovery view.
+    local finder = CreateFrame("Frame", nil, frame)
+    finder:SetPoint("TOPLEFT", PAD, -(HEADER_H + 10))
+    finder:SetSize(SIDEBAR_W, 221)
+    frame.finder = finder
+    finder.routes = {}
+    for i, spec in ipairs({{"", "All deals"}, {"buy", "Buy and DE"}, {"craft", "Craft and DE"}}) do
+        local kind = spec[1]
+        local chip = Theme.Chip(finder, spec[2], SIDEBAR_W - 4)
+        finder.routes[kind] = chip
+        chip:SetPoint("TOPLEFT", 0, -22*(i-1))
+        chip:SetScript("OnClick", function()
+            if kind == "" then return UI:ChangeView("discover") end
+            ns.Model.discovery.kind = kind
+            UI.list:ScrollTo(0)
+            UI:RefreshDiscovery()
+            ns:QueueRebuild(0)
+        end)
+    end
+    finder.verify = Theme.Button(finder, "Verify top 10", SIDEBAR_W - 4, 22)
+    finder.verify:SetPoint("TOPLEFT", 0, -70)
+    finder.verify:SetScript("OnClick", function() ns.Plan:VerifyTop(ns.Model:Visible()) end)
+    finder.verify:SetScript("OnEnter", function(self)
+        UI:ShowTooltip(self, "Check auction quantities", {
+            {text = "Check up to 10 visible deals in list order."},
+            {text = "Skip recent exact searches and shared inputs."},
+            {text = "The list reranks as prices arrive. No gold spent."},
+        })
+    end)
+    finder.verify:SetScript("OnLeave", function() UI:HideTooltip() end)
+    local function note(text,y,color)
+        local label = Theme.Label(finder, text, Theme.font.body, color or C.textDim)
+        label:SetPoint("TOPLEFT", 3, -y)
+    end
+    note("SECONDS  ·  ENTER TO SAVE",101,C.goldDim)
+    finder.times = {}
+    for i, spec in ipairs({{"buySeconds","Buy"},{"craftSeconds","Craft"},{"deSeconds","DE"}}) do
+        local key = spec[1]
+        local x = (i-1)*61
+        local label = Theme.Label(finder,spec[2],Theme.font.body,C.textDim)
+        label:SetPoint("TOPLEFT",x+4,-116)
+        local field = Theme.EditBox(finder,57,20,"")
+        field:SetPoint("TOPLEFT",x,-130)
+        finder.times[key] = field.box
+        field.box:SetScript("OnEnterPressed", function(self)
+            local seconds = tonumber(self:GetText())
+            if seconds and seconds > 0 and seconds < math.huge then
+                ns:SetSetting(key,seconds)
+            end
+            self:ClearFocus()
+            UI:RefreshDiscovery()
+        end)
+    end
+    finder.salvager = Theme.Check(finder, "Arcane Salvager", SIDEBAR_W - 8)
+    finder.salvager:SetPoint("TOPLEFT",0,-155)
+    finder.salvager.onToggle, finder.salvager.onTooltip = salvager.onToggle, salvager.onTooltip
+    note("~  Verify price tiers",180,C.amber)
+    note("!   Outside buy limits",194,C.amber)
+    note("Craft?  Recipe unconfirmed",208)
+
     local minLabel = Theme.Label(sidebar, "MIN PROFIT", Theme.font.body, C.goldDim)
     minLabel:SetPoint("TOPLEFT", 0, -16)
     sidebar.minLabel = minLabel
@@ -864,8 +1015,10 @@ local function CreateMainFrame()
     search.box:SetScript("OnTextChanged", function(self)
         local text = self:GetText() or ""
         if text ~= "" then search.hint:Hide() else search.hint:Show() end
-        if (ns:Settings().search or "") == text then return end
-        ns:Settings().search = text
+        local controls = ns.Model:ListControls()
+        if (controls.search or "") == text then return end
+        controls.search = text
+        if UI.list then UI.list:ScrollTo(0) end
         ns:QueueRebuild(0.12)
     end)
     frame.search = search
@@ -873,6 +1026,7 @@ local function CreateMainFrame()
     -- Margin floor, next to the search: the default "deals only" view hides
     -- anything that returns less than 10% on its material cost.
     local marginLabel = Theme.Label(toolbar, "MARGIN >=", Theme.font.body, C.textFaint)
+    frame.marginLabel = marginLabel
     marginLabel:SetPoint("LEFT", 240, 0)
     marginLabel:SetWidth(64)
 
@@ -937,7 +1091,7 @@ local function CreateMainFrame()
 
         if column.sort then
             headerButton:SetScript("OnClick", function()
-                local settings = ns:Settings()
+                local settings = ns.Model:ListControls()
                 if settings.sort == column.sort then
                     settings.desc = not settings.desc
                 else
@@ -945,11 +1099,33 @@ local function CreateMainFrame()
                     settings.desc = true
                 end
                 ns.Events:Fire(ns.EVENT.SETTINGS, "sort")
+                UI.list:ScrollTo(0)
                 ns:QueueRebuild(0)
                 UI:RefreshColumns()
             end)
-            headerButton:SetScript("OnEnter", function() label:SetTextColor(Theme.RGBA(C.gold)) end)
-            headerButton:SetScript("OnLeave", function() UI:RefreshColumns() end)
+            headerButton:SetScript("OnEnter", function()
+                label:SetTextColor(Theme.RGBA(C.gold))
+                if column.key == "value" and ns:Settings().view ~= "vendor" then
+                    UI:ShowTooltip(headerButton, "Expected disenchant proceeds", {
+                        {text = ("After the %g%% auction cut, before your cost."):format(
+                            (ns:Settings().cut or ns.DEFAULT_CUT) * 100)},
+                        {text = "Profit subtracts the buy or crafting cost once."},
+                        {text = "Select a row to compare gross and net values.", color = C.gold},
+                    })
+                elseif column.key == "gph" then
+                    local s = ns:Settings()
+                    UI:ShowTooltip(headerButton, "Estimated gold per active hour", {
+                        {text = "Net profit × 3,600 / seconds per purchase or craft."},
+                        {text = ("Buy %.2fs or craft %.2fs, including inputs."):format(
+                            s.buySeconds, s.craftSeconds)},
+                        {text = ("Add %.2fs per item disenchanted."):format(s.deSeconds)},
+                        {text = "No sale wait, travel or supply limit included.", color = C.amber},
+                        {text = "~ assumes every input is at the lowest price.", color = C.amber},
+                        {text = "Click to sort. Type /sd time to change speeds.", color = C.gold},
+                    })
+                end
+            end)
+            headerButton:SetScript("OnLeave", function() UI:HideTooltip() UI:RefreshColumns() end)
         end
 
         headers[column.key] = headerButton
@@ -1028,6 +1204,7 @@ local function CreateMainFrame()
     local emptyButton = Theme.Button(empty, "Scan prices", 120, 24)
     emptyButton:SetPoint("TOP", emptyText, "BOTTOM", 0, -14)
     emptyButton:SetScript("OnClick", function() UI:Scan() end)
+    empty.title, empty.text = emptyTitle, emptyText
     frame.empty = empty
 
     -- Resize grip --------------------------------------------------------
@@ -1085,7 +1262,8 @@ function UI:Layout()
         local pos = positions[column.key]
         headerButton:ClearAllPoints()
         headerButton:SetPoint("TOPLEFT", self.frame.columns, "TOPLEFT", pos.x, 0)
-        headerButton:SetWidth(pos.width)
+        headerButton:SetShown(pos.width > 0)
+        headerButton:SetWidth(math.max(1, pos.width))
         headerButton:SetHeight(COLUMNS_H)
         headerButton.label:ClearAllPoints()
         headerButton.label:SetAllPoints()
@@ -1147,17 +1325,53 @@ function UI:Layout()
     self:RefreshColumns()
 end
 
+function UI:ChangeView(view)
+    if view == "discover" then ns.Model:ResetDiscovery() end
+    ns:SetSetting("view", view)
+    if self.frame then
+        self.list:ScrollTo(0)
+        self.frame.search.box:SetText(ns.Model:ListControls().search or "")
+        self:SetStatus("")
+        self:RefreshView()
+        self:RefreshSidebar()
+    end
+    ns:QueueRebuild(0)
+end
+
+function UI:RefreshDiscovery()
+    if not self.frame or ns:Settings().view ~= "discover" then return end
+    local finder, s = self.frame.finder, ns:Settings()
+    local counts = ns.Model:Counts().discovery or {buy=0,craft=0}
+    for kind, chip in pairs(finder.routes) do
+        chip:SetActive(ns.Model.discovery.kind == kind)
+        chip.count:SetText(tostring(counts[kind] or (counts.buy + counts.craft)))
+    end
+    for key, box in pairs(finder.times) do
+        if not box:HasFocus() then box:SetText(("%g"):format(ns.Round(s[key]*100)/100)) end
+    end
+    finder.salvager:SetLabel(("Arcane Salvager %g%%"):format((s.salvagerBonus or 0.5)*100))
+    finder.salvager:SetChecked(s.salvager ~= false)
+    finder.verify:SetEnabled2(not ns.Prices:IsScanning() and (ns.Model:Counts().visible or 0)>0)
+end
+
 --- Tabs and the column that changes meaning with them.
 function UI:RefreshView()
     if not self.frame then return end
-    local view = (ns:Settings().view == "vendor") and "vendor" or "salvage"
-    if self.frame.viewSalvage then self.frame.viewSalvage:SetActive(view ~= "vendor") end
-    if self.frame.viewVendor then self.frame.viewVendor:SetActive(view == "vendor") end
+    local view = ns:Settings().view
+    local discovering = view == "discover"
+    self.frame.viewDiscover:SetActive(discovering)
+    self.frame.viewSalvage:SetActive(view == "salvage")
+    self.frame.viewVendor:SetActive(view == "vendor")
+    self.frame.sidebar:SetShown(not discovering)
+    self.frame.finder:SetShown(discovering)
+    self.frame.marginLabel:SetText(discovering and "BUY ROI" or "MARGIN >=")
+    self:RefreshDiscovery()
     self:RefreshColumns()
 end
 
 function UI:RefreshColumns()
-    local settings = ns:Settings()
+    if not self.frame then return end
+    local settings = ns.Model:ListControls()
     for _, column in ipairs(COLUMNS) do
         local headerButton = self.frame.headers[column.key]
         if headerButton then
@@ -1166,7 +1380,7 @@ function UI:RefreshColumns()
             headerButton.label:SetTextColor(Theme.RGBA(active and C.gold or C.textFaint))
             local label = column.label
             if column.key == "value" then
-                label = (settings.view == "vendor") and "VENDOR" or "DE VALUE"
+                label = (settings.view == "vendor") and "VENDOR" or "DE NET"
             end
             if active then
                 headerButton.label:SetText(label .. (settings.desc == false and " ^" or ""))
@@ -1212,13 +1426,10 @@ function UI:LayoutRows()
     end
 end
 
---- How many to buy from the detail panel: as many as are listed under the stop
---- price (at least one), capped so one click is not a shopping spree.
 function UI:BuyQuantity(entry)
-    if not entry then return 1 end
-    local room = math.floor(tonumber(entry.affordUnits) or 0)
-    if room < 1 then room = 1 end
-    return math.min(room, 40)
+    if not entry or entry.kind ~= "buy" or not self.deal then return 0 end
+    local input = self.deal.inputs[entry.itemID]
+    return input and input.remaining or 0
 end
 
 function UI:RefreshRows()
@@ -1226,8 +1437,8 @@ function UI:RefreshRows()
     local maxProfit, maxBest = 0, 0
     for index, entry in ipairs(rows) do
         entry.rank = index
-        if entry.profit and entry.profit > maxProfit then maxProfit = entry.profit end
-        if entry.best and entry.best > maxBest then maxBest = entry.best end
+        if entry.costComplete and entry.profit and entry.profit > maxProfit then maxProfit = entry.profit end
+        if entry.costComplete and entry.best and entry.best > maxBest then maxBest = entry.best end
     end
     self.entries = rows
     self.maxProfit = maxProfit
@@ -1254,7 +1465,21 @@ function UI:RefreshRows()
     self:RefreshView()
     self:RefreshDetail()
     self:RefreshHeader()
-    self.frame.empty:SetShown((ns.Model:Counts().priced or 0) == 0)
+    local empty = self.frame.empty
+    local d = ns.Model:Counts().discovery
+    empty:SetShown(#rows == 0)
+    if #rows == 0 then
+        if (ns.Model:Counts().priced or 0) == 0 then
+            empty.title:SetText("NO PRICES YET")
+            empty.text:SetText("Open the auction house and press Scan prices.")
+        elseif not d or d.buy+d.craft > 0 then
+            empty.title:SetText("NO MATCHES")
+            empty.text:SetText("Click Discover G/H to clear the search and see both routes.")
+        else
+            empty.title:SetText("NO POSITIVE DE ESTIMATES")
+            empty.text:SetText("Check Salvager and scan at the auction house for fresh prices.")
+        end
+    end
 end
 
 function UI:RefreshHeader()
@@ -1265,12 +1490,25 @@ function UI:RefreshHeader()
     header.coverage:SetText(("%s deals  ·  %d/%d priced"):format(
         ns:Comma(counts.total or 0), priced, reagents))
 
-    if counts.profitable and counts.profitable > 0 then
+    local d = counts.discovery
+    header.scope:SetText("")
+    if d then
+        header.coverage:SetText(("%d of %d deals shown  ·  %d need prices or yields"):format(
+            counts.visible, d.buy+d.craft, d.missing))
+        header.profitable:SetText(("%d buys  ·  %d crafts  ·  %d optimistic craft estimates"):format(
+            d.buy, d.craft, d.preview))
+        header.profitable:SetTextColor(Theme.RGBA(C.green))
+        header.scope:SetText(("%d outside purchase limits  ·  All deals clears search and sort"):format(d.limited))
+        self:RefreshDiscovery()
+    elseif counts.profitable and counts.profitable > 0 then
         header.profitable:SetText(("%d profitable now"):format(counts.profitable))
         header.profitable:SetTextColor(Theme.RGBA(C.green))
     else
         header.profitable:SetText("nothing profitable yet")
         header.profitable:SetTextColor(Theme.RGBA(C.textFaint))
+    end
+    if not d and ns:Settings().view == "salvage" then
+        header.scope:SetText("Filters active. Click Discover G/H to see all profitable DE deals.")
     end
 
     self.frame.scanButton:SetEnabled2(ns.Prices:IsOpen() or ns.Prices:Available())
@@ -1278,6 +1516,8 @@ function UI:RefreshHeader()
 end
 
 function UI:RefreshSidebar()
+    if not self.frame then return end
+    self:RefreshView()
     local sidebar = self.frame.sidebar
     local settings = ns:Settings()
     local counts = ns.Catalog:ProfessionCounts()
@@ -1411,14 +1651,24 @@ function UI:RefreshFooter()
     end
 
     local floorBits = {}
-    if (settings.minMargin or 0) > 0 then
-        floorBits[#floorBits + 1] = ("margin >= %g%%"):format(settings.minMargin * 100)
+    local effective = ns.Plan:Limits(settings)
+    if effective > 0 then
+        floorBits[#floorBits + 1] = ("margin >= %g%%"):format(effective * 100)
     end
     if (settings.minProfit or 0) > 0 then
         floorBits[#floorBits + 1] = ("profit >= " .. ns.Money(settings.minProfit))
     end
     if (settings.maxCost or 0) > 0 then
         floorBits[#floorBits + 1] = ("cost <= " .. ns.Money(settings.maxCost))
+    end
+    if settings.view == "discover" then
+        if not ns.Prices:IsScanning() then
+            self.frame.book:SetText("Buy limits  ·  " .. (#floorBits > 0 and table.concat(floorBits,", ") or "positive profit"))
+        end
+        if self.frame.status:GetText() == "" then
+            self:SetStatus("Scan prices, then Verify top 10. Rates assume repeatable prices.", "info")
+        end
+        return
     end
     if #floorBits > 0 then
         self.frame.book:SetText(self.frame.book:GetText()
@@ -1469,16 +1719,22 @@ end
 function UI:RefreshDetail()
     local detail = self.frame.detail
     local entry = self.selectedEntry
+    self.bestDeal, self.deal = nil, nil
+    detail.verify:SetShown(entry ~= nil)
+    detail.useBest:SetShown(entry ~= nil)
+    detail.single:SetShown(entry ~= nil)
     if not entry then
+        detail.batch:SetText("")
+        if detail.buyItem then detail.buyItem:Hide() end
         detail.summary:SetText("")
-        detail.title:SetText("Select a craft to see its materials and disenchants.")
+        detail.title:SetText("Select a buy or craft to see expected drops and check profitable quantities.")
         detail.title:Show()
         detail.leftHeader:Hide()
         detail.rightHeader:Hide()
         detail.footer:SetText("")
         for _, line in ipairs(detail.leftRows) do line:Hide() end
         for _, line in ipairs(detail.rightRows) do line:Hide() end
-        self:ApplyDetailHeight(4)
+        self:ApplyDetailHeight(1)
         return
     end
 
@@ -1491,6 +1747,50 @@ function UI:RefreshDetail()
         and ("%s  ·  buy it instead of making it"):format(entry.name)
         or ("%s  ·  %s"):format(entry.name, entry.profession or ""))
     detail.summary:SetTextColor(r, g, b)
+
+    local batch = ns.Plan:Batch(entry)
+    local paid = next(batch.paid) ~= nil
+    local best, why = ns.Plan:Evaluate(entry, batch, paid and batch.count or nil)
+    self.bestDeal = best
+    local count = batch.count or (best and best.count)
+    local deal = best
+    if count and best and count ~= best.count then
+        if count > best.count then deal = nil
+        else deal = ns.Plan:Evaluate(entry, batch, count) end
+    end
+    if deal and not batch.baseline then batch.baseline = deal.profit end
+    local pending
+    for _, input in ipairs(entry.reagentLines) do
+        local phase, state = ns.Purchase:State(input.itemID)
+        if phase == "ready" and state.batch == batch then pending = state break end
+    end
+    if pending then
+        local valid, message = ns.Plan:Check(pending)
+        if valid then deal = pending.result else deal, why = nil, message end
+    end
+    self.deal = deal
+    detail.useBest:SetText(best and ("Use %d"):format(best.count) or "Use best")
+    detail.useBest:SetEnabled2(best ~= nil and not paid and not pending)
+    detail.single:SetText(paid and "New x1" or "x1")
+    detail.verify:SetEnabled2(ns.Prices:IsOpen() and not ns.Prices:IsScanning())
+    local floor, risk = ns.Plan:Limits()
+    local policy = ("%g%% ROI min   %s"):format(floor * 100, risk and (risk .. "% max drop") or "drop limit off")
+    local caption = why or "Verify this deal."
+    if deal then
+        local basis = deal.source == "vendor" and "Vendor"
+            or deal.source == "measured" and ("DE (%d casts)"):format(deal.samples or 0) or "DE estimate"
+        caption = ("%s x%d   Cost %s   Net %s   Profit %s (%.2f%%)   %s"):format(
+            pending and "Quote" or entry.kind == "buy" and "Buy" or "Craft", deal.count,
+            ns.MoneyExact(deal.cost), ns.Money(deal.value * deal.count), ns.MoneyExact(deal.profit),
+            100 * deal.profit / deal.cost, basis)
+        local rate = ns.Model.GoldPerHour(deal.profit, entry.seconds, deal.count)
+        if rate then caption = caption .. ("   Batch %.2fg/h"):format(rate) end
+    elseif count and best and count > best.count then
+        caption = ("Use %d or fewer. %s"):format(best.count, why or "")
+    end
+    if not deal and entry.limitIssue then caption = entry.limitIssue .. ". " .. caption end
+    detail.batch:SetText(caption)
+    detail.batch:SetTextColor(Theme.RGBA(deal and C.green or C.amber))
 
     local width = math.max(400, detail:GetWidth() or 400)
     local leftWidth = math.floor(width * 0.5)
@@ -1517,7 +1817,9 @@ function UI:RefreshDetail()
         line.icon:SetItem(reagent.itemID)
         line.name:SetText(Truncate(ns:ItemName(reagent.itemID), math.floor(leftNameWidth / 6.2)))
         line.name:SetWidth(leftNameWidth)
-        line.amount:SetText("x" .. tostring(reagent.count))
+        local input = deal and deal.inputs[reagent.itemID]
+        local units = input and input.need or reagent.count
+        line.amount:SetText("x" .. tostring(units))
         line.amount:ClearAllPoints()
         line.amount:SetPoint("LEFT", leftAmountX, 0)
         line.amount:SetWidth(44)
@@ -1529,15 +1831,24 @@ function UI:RefreshDetail()
         local phase, state
         if ns.Purchase then phase, state = ns.Purchase:State(reagent.itemID) end
         line.clickItem = reagent.itemID
-        line.clickCount = reagent.count
+        line.clickCount = input and input.remaining or 0
         line.tipTitle = ns:ItemName(reagent.itemID)
         line.tipLines = {
-            ("Need %d for this craft."):format(reagent.count),
+            ("Need %d for this selection."):format(units),
         }
+        if input then
+            line.tipLines[#line.tipLines + 1] = ("Average %.3fs each. %d left to buy."):format(
+                input.cost / units / 100, input.remaining)
+        end
         local nameColor, valueColor = C.text, (reagent.missing and C.amber or C.textDim)
-        if phase == "bought" then
+        if reagent.vendor or (input and input.vendor) then
+            line.clickItem = nil
+            line.name:SetText("Vendor  " .. ns:ItemName(reagent.itemID))
+            line.tipLines[#line.tipLines + 1] = "Vendor supply included in cost. Buy at the merchant."
+        elseif phase == "bought" then
             nameColor, valueColor = C.green, C.green
-            line.tipLines[#line.tipLines + 1] = "Bought. Click to buy another."
+            line.tipLines[#line.tipLines + 1] = input and input.remaining > 0
+                and "Click for the remaining units." or "Already included in this batch."
         elseif phase == "ready" then
             nameColor, valueColor = C.red, C.red
             local amount = state and state.quote and state.quote.total
@@ -1557,7 +1868,7 @@ function UI:RefreshDetail()
                 or "Only lots are listed. Click to open the search."
         elseif phase == "failed" then
             nameColor, valueColor = C.amber, C.amber
-            line.tipLines[#line.tipLines + 1] = "The auction house said no — click to retry."
+            line.tipLines[#line.tipLines + 1] = state.reason or "Verify the price and try again."
         elseif not ns.Prices:IsOpen() then
             line.tipLines[#line.tipLines + 1] = "Open the auction house to buy this."
         else
@@ -1565,8 +1876,8 @@ function UI:RefreshDetail()
         end
         line.name:SetTextColor(Theme.RGBA(nameColor))
 
-        if reagent.cost then
-            line.value:SetText(ns.Money(reagent.cost))
+        if input or (reagent.cost and not entry.flags.summary) then
+            line.value:SetText(ns.Money(input and input.cost or reagent.cost))
         else
             line.value:SetText("no price")
             valueColor = C.amber
@@ -1682,10 +1993,11 @@ function UI:RefreshDetail()
         end
         if #deRows == 0 then
             detail.rightHeader:SetText("NO VERIFIED DISENCHANT TABLE")
-        elseif #deRows > 4 then
-            detail.rightHeader:SetText(("DISENCHANTS INTO  (+%d more)  ·  value per disenchant"):format(#deRows - 4))
+        elseif not entry.de.complete then
+            detail.rightHeader:SetText("PER DE  ·  missing material prices")
         else
-            detail.rightHeader:SetText("DISENCHANTS INTO  ·  value per disenchant")
+            local more = #deRows > 4 and ("  (+%d more)"):format(#deRows-4) or ""
+            detail.rightHeader:SetText("PER DE  ·  " .. DEAmounts(entry.de.gross, entry.de.net) .. more)
         end
     end
 
@@ -1713,19 +2025,20 @@ function UI:RefreshDetail()
         end
     end
     local age = entry.priceAge or 0
-    if entry.salvager then
-        totalText = totalText .. ("  ·  salvager +%d%%"):format(
-            ns.Round((entry.salvagerBonus or 0.5) * 100))
+    if entry.salvager and not vendorView then
+        totalText = totalText .. ("  ·  Salvager %g%%"):format((entry.salvagerBonus or 0.5) * 100)
     end
     if entry.stopPrice and entry.stopPrice > 0 then
-        totalText = totalText .. ("  ·  stop at %s (%d%% floor)"):format(
-            ns.Money(entry.stopPrice), ns.Round((entry.marginFloor or 0) * 100))
+        totalText = totalText .. ("  ·  stop at %s (%g%% floor)"):format(
+            ns.MoneyExact(math.floor(entry.stopPrice + 1e-7)), (entry.marginFloor or 0) * 100)
     end
     totalText = totalText .. ("  ·  prices %s"):format(ns.Age(age))
     if entry.inGame == false then
         totalText = totalText .. (entry.sodOnly and "  ·  Season of Discovery only" or "  ·  not released here")
     end
-    detail.footer:SetText(totalText)
+    if not entry.costComplete then totalText = "Verify input prices for this deal." end
+    detail.footer:SetText(deal and ("To buy " .. ns.MoneyExact(deal.cash) .. "   " .. policy) or totalText)
+    detail.footer:SetPoint("RIGHT", detail, "RIGHT", entry.kind == "buy" and -342 or -220, 0)
     detail.footer:SetTextColor(Theme.RGBA((entry.profit or 0) >= 0 and C.greenDim or C.red))
 
     -- Actions
@@ -1734,7 +2047,7 @@ function UI:RefreshDetail()
         buyItem:SetScript("OnClick", function()
             local entry = UI.selectedEntry
             if not entry or not ns.Purchase then return end
-            ns.Purchase:Click(entry.itemID, UI:BuyQuantity(entry))
+            ns.Purchase:Click(entry.itemID, UI:BuyQuantity(entry), entry)
         end)
         detail.buyItem = buyItem
     end
@@ -1758,14 +2071,14 @@ function UI:RefreshDetail()
     local offset = 0
     if buying then
         local quantity = self:BuyQuantity(entry)
-        local phase = ns.Purchase and ns.Purchase:State(entry.itemID) or nil
+        local phase, buyingState = ns.Purchase:State(entry.itemID)
         local label
         if phase == "looking" then
             label = "Pricing..."
         elseif phase == "ready" then
-            label = ("Confirm buy x%d"):format(quantity)
+            label = ("Confirm buy x%d"):format(buyingState.listing and 1 or quantity)
         elseif phase == "bought" then
-            label = ("Bought x%d"):format(quantity)
+            label = ("Buy next x%d"):format(quantity)
         elseif phase == "lot" then
             label = "Open search"
         elseif phase == "failed" then
@@ -1773,7 +2086,9 @@ function UI:RefreshDetail()
         else
             label = ("Buy x%d"):format(quantity)
         end
+        if quantity <= 0 then label = paid and "Bought" or "Verify first" end
         detail.buyItem:SetText(label)
+        detail.buyItem:SetEnabled2(quantity > 0)
         detail.buyItem:ClearAllPoints()
         detail.buyItem:SetPoint("LEFT", 0, 0)
         offset = 122
@@ -1794,6 +2109,7 @@ end
 --------------------------------------------------------------------------------
 
 function UI:SelectRow(entry)
+    if not entry or self.selectedKey ~= entry.key then ns.Plan:Select(entry) end
     self.selectedEntry = entry
     self.selectedKey = entry and entry.key or nil
     self.selectedRecipeID = entry and entry.recipe and entry.recipe.recipeID or nil
@@ -1871,7 +2187,7 @@ function UI:SearchMaterials(entry)
     self:SearchItem(entry.reagentLines[1].itemID)
 end
 
-function UI:Scan()
+function UI:Scan(gapsOnly)
     if ns.Prices:IsScanning() then
         ns:Notify("A scan is already running.", "warn")
         return
@@ -1880,7 +2196,10 @@ function UI:Scan()
         self:SetStatus("Open the auction house first - prices can only be read there.", "warn")
         return
     end
-    local onlyMissing = (ns.Model:Counts().priced or 0) > 0
+    -- A manual browse must see new undercuts on previously priced items.
+    -- Keep the incremental path for /sd scan and slow, per-item searches.
+    local browse = ns:Settings().fastScan ~= false and ns.FastScan:Available()
+    local onlyMissing = (gapsOnly or not browse) and (ns.Model:Counts().priced or 0) > 0
     ns.Prices:ScanAll(onlyMissing)
 end
 
@@ -1908,6 +2227,7 @@ function UI:OnLogin()
         if not self.frame then return end
         self:RefreshFooter()
         self:RefreshHeader()
+        if not ns.Prices:IsScanning() then self:RefreshDetail() end
     end)
 end
 
@@ -1942,6 +2262,11 @@ function UI:Show()
     self.frame:SetSize(FittedSize())
     self.frame:Show()
     self.frame:Raise()
+    if ns:Settings().view == "discover" then
+        ns.Model:ResetDiscovery()
+        self.list:ScrollTo(0)
+    end
+    self.frame.search.box:SetText(ns.Model:ListControls().search or "")
     self:RefreshSidebar()
     ns:QueueRebuild(0)
     self:SetStatus("", "info")
@@ -1978,14 +2303,18 @@ end
 
 local function PrintHelp()
     ns:Print("|cffd8b25c/sd|r - show or hide the window")
-    ns:Print("|cffd8b25c/sd scan|r - price every material (auction house must be open)")
+    ns:Print("|cffd8b25c/sd top|r - see all profitable crafts and purchases by DE gold/hour")
+    ns:Print("|cffd8b25c/sd scan|r - fill missing or stale prices at the auction house")
     ns:Print("|cffd8b25c/sd scan all|full|r - re-price everything, fast or one search at a time")
     ns:Print("|cffd8b25c/sd buys on|off|r - rank buying the item outright beside making it (default on)")
     ns:Print("|cffd8b25c/sd why <item>|r - explain why a row is not in the list, and its price ceiling")
     ns:Print("|cffd8b25c/sd stop|r - stop a running scan")
-    ns:Print("|cffd8b25c/sd sort profit|margin|value|cost|floor|itemlevel|name|r")
-    ns:Print("|cffd8b25c/sd view salvage|vendor|r - disenchant ranking or craft->vendor ranking")
-    ns:Print("|cffd8b25c/sd margin 10|r - minimum margin on material cost (0 shows everything)")
+    ns:Print("|cffd8b25c/sd sort profit|margin|best|gph|value|cost|floor|itemlevel|name|kind|r")
+    ns:Print("|cffd8b25c/sd time|r - view or change seconds per buy, craft and disenchant")
+    ns:Print("|cffd8b25c/sd view discover|salvage|vendor|r - discovery, filtered DE or vendor ranking")
+    ns:Print("|cffd8b25c/sd margin 10|r - minimum ROI on materials. A stricter CraftPlan floor still applies.")
+    ns:Print("|cffd8b25c/sd risk 10|r - allow a 10% profit drop. Use inherit to follow CraftPlan.")
+    ns:Print("|cffd8b25c/sd batch 131|r - set the craft count for the selected deal")
     ns:Print("|cffd8b25c/sd cut 5|r - auction house cut used for the estimate")
     ns:Print("|cffd8b25c/sd epics one|classic|r - epic disenchant count (one crystal here)")
     ns:Print("|cffd8b25c/sd verify|r - re-read the open profession's recipes")
@@ -2008,6 +2337,9 @@ local function HandleSlash(input)
 
     if command == "" then
         UI:Toggle()
+    elseif command == "top" or command == "discover" then
+        UI:ChangeView("discover")
+        UI:Show()
     elseif command == "scan" then
         if rest == "all" then
             if ns.Prices:IsOpen() then
@@ -2025,8 +2357,23 @@ local function HandleSlash(input)
                 ns:Print("open the auction house first.")
             end
         else
-            UI:Scan()
+            UI:Scan(true)
         end
+    elseif command == "time" then
+        local buy, craft, de = rest:match("^(%S+)%s+(%S+)%s+(%S+)$")
+        buy, craft, de = tonumber(buy), tonumber(craft), tonumber(de)
+        if buy and craft and de and buy > 0 and craft > 0 and de > 0
+            and buy < math.huge and craft < math.huge and de < math.huge then
+            ns:SetSetting("buySeconds", buy)
+            ns:SetSetting("craftSeconds", craft)
+            ns:SetSetting("deSeconds", de)
+        elseif rest ~= "" then
+            ns:Print("Enter three positive times in seconds. Example /sd time 2 5 3")
+        end
+        local s = ns:Settings()
+        ns:Print(("Gold/hour assumes %.2fs per buy, %.2fs per craft and %.2fs per disenchant."):format(
+            s.buySeconds, s.craftSeconds, s.deSeconds))
+        ns:Print("/sd time <buy seconds> <craft seconds> <disenchant seconds>")
     elseif command == "salvager" then
         local mode, value = (rest or ""):match("^(%S*)%s*(.*)$")
         mode, value = (mode or ""):lower(), tonumber(value)
@@ -2043,7 +2390,7 @@ local function HandleSlash(input)
             (tonumber(settings.salvagerBonus) or 0.5) * 100,
             settings.salvager ~= false and "" or " (the bonus above only applies when it is counted)"))
     elseif command == "why" then
-        local needle = lower(rest or "")
+        local needle = rest
         if needle == "" then
             ns:Print("usage: /sd why <item name> - why is this row not in the list?")
             return
@@ -2053,7 +2400,7 @@ local function HandleSlash(input)
         for _, record in ipairs(ns.Catalog:Records()) do
             local item = ns:Item(record.itemID)
             local name = item and item.name or ""
-            if name ~= "" and lower(name):find(needle, 1, true) then
+            if name ~= "" and name:lower():find(needle, 1, true) then
                 shown = shown + 1
                 local row = ns.Model:Row(record.recipeID)
                 ns:Print(("|cffd8b25c%s|r  (item %d, recipe %d, %s)"):format(
@@ -2082,8 +2429,25 @@ local function HandleSlash(input)
                 end
                 local buy = ns.Model:RowByKey("buy:" .. tostring(record.itemID))
                 if buy then
-                    ns:Print(("  buy row: cost %s, profit %s"):format(
-                        ns.Money(buy.cost), buy.profit and ns.MoneySigned(buy.profit) or "?"))
+                    local reasons = ns.Model.WhyExcluded(buy, settings)
+                    ns:Print(("  Buy %s, profit %s, ROI %s%s"):format(
+                        ns.MoneyExact(buy.cost), buy.profit and ns.MoneyExact(buy.profit) or "?",
+                        buy.margin and ("%.2f%%"):format(100 * buy.margin) or "?",
+                        buy.gph and (", %.2fg/hour"):format(buy.gph) or ""))
+                    if settings.view ~= "vendor" and buy.deEstimate then
+                        local est = buy.deEstimate
+                        ns:Print(("  DE net %s from %s%s"):format(ns.MoneyExact(buy.deNet),
+                            est.source == "measured" and ("%d casts"):format(est.samples) or "drop table",
+                            est.salvager and (" + %g%% Salvager"):format(est.salvagerBonus * 100) or ""))
+                        if est.sampleNote then ns:Print("  " .. est.sampleNote) end
+                    end
+                    if #reasons == 0 then
+                        ns:Print("  |cff6be88cBuy row visible.|r Click Verify to check current supply.")
+                    else
+                        ns:Print("  |cffff6b61Buy row hidden.|r " .. table.concat(reasons, ", "))
+                    end
+                elseif settings.showBuys == false then
+                    ns:Print("  Buying is hidden. Use /sd buys on and Scan prices.")
                 else
                     ns:Print("  no buy row: no auction price for the item (scan, then try again).")
                 end
@@ -2100,6 +2464,7 @@ local function HandleSlash(input)
         ns:Print("buying the item outright is "
             .. (ns:Settings().showBuys ~= false and "ranked beside crafting." or "hidden.")
             .. " - /sd buys on|off")
+        if ns:Settings().view == "discover" then ns:Print("Discovery always includes both routes.") end
         ns:QueueRebuild(0)
     elseif command == "fast" then
         if rest == "off" or rest == "on" then
@@ -2114,8 +2479,10 @@ local function HandleSlash(input)
     elseif command == "sort" then
         for _, key in ipairs(ns.Model.SortKeys) do
             if key == rest then
-                ns:SetSetting("sort", key)
-                ns:SetSetting("desc", true)
+                local controls = ns.Model:ListControls()
+                controls.sort, controls.desc = key, true
+                ns:QueueRebuild(0)
+                if UI.list then UI.list:ScrollTo(0) end
                 UI:RefreshColumns()
                 ns:Print("sorted by " .. key)
                 return
@@ -2138,20 +2505,39 @@ local function HandleSlash(input)
                 ns:Settings().epicClassic and "the Classic 1-2 split" or "always one crystal"))
         end
     elseif command == "view" then
-        if rest == "vendor" or rest == "vendored" then
-            ns:SetSetting("view", "vendor")
+        if rest == "discover" or rest == "top" then
+            UI:ChangeView("discover")
+        elseif rest == "vendor" or rest == "vendored" then
+            UI:ChangeView("vendor")
         elseif rest == "salvage" or rest == "disenchant" then
-            ns:SetSetting("view", "salvage")
+            UI:ChangeView("salvage")
         end
-        self:RefreshView()
-        UI:RefreshSidebar()
-        ns:Print("view: " .. ((ns:Settings().view == "vendor") and "vendor flips" or "salvage deals"))
+        ns:Print("Current view  " .. ns:Settings().view)
+    elseif command == "risk" then
+        local risk = tonumber(rest)
+        if rest == "inherit" or (risk and risk >= 0 and risk <= 100) then
+            ns:SetSetting("profitRisk", risk or "inherit")
+        end
+        local _, effective = ns.Plan:Limits()
+        ns:Print("Maximum profit drop " .. (effective and (effective .. "%") or "off")
+            .. ". Use /sd risk 0-100 or inherit.")
+        if UI.frame then UI:RefreshDetail() end
+    elseif command == "batch" then
+        local count = tonumber(rest)
+        local entry = UI.selectedEntry
+        if not entry or not count or count < 1 or count ~= math.floor(count)
+            or count > (entry.kind == "buy" and 40 or 999) then
+            ns:Print("Select a row and use /sd batch 1-999 for crafting or 1-40 for buying.")
+        else
+            ns.Plan:Select(entry, count)
+            UI:RefreshDetail()
+        end
     elseif command == "margin" then
         local percent = tonumber((rest or ""):match("([%d%.]+)"))
         if percent then
             ns:SetSetting("minMargin", percent / 100)
             UI:RefreshSidebar()
-            ns:Print(("showing crafts with at least %g%% margin."):format(percent))
+            ns:Print(("Minimum ROI %g%% including CraftPlan limits."):format(ns.Plan:Limits() * 100))
         else
             ns:Print(("margin floor is %g%% - /sd margin 10"):format((ns:Settings().minMargin or 0) * 100))
         end

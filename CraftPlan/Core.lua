@@ -24,12 +24,14 @@ local defaults = {
     pinned = nil,      -- recipeID forced by /cp pin
     point = nil,       -- saved panel position { point, x, y }
     ahCut = 5,         -- auction house cut percent used by the profit estimate
+    minROI = 0,        -- minimum return on each additional craft, percent
+    profitRisk = 10,   -- maximum percent of scanned profit a quote may consume
     marketTimingOpen = true,  -- show the "when to buy" block in the Market window
     marketTimingTab = nil,    -- last timing chart viewed (hours, days or trend)
     ceilingOn = false,        -- cap the spend per craft
     ceilingCopper = 0,        -- the per-craft ceiling itself, in copper
     ceilingTotalCopper = 0,   -- optional cap on the whole batch, in copper
-    ownedFree = false,        -- count owned reagents as free in the best batch
+    ownedFree = false,        -- cash comparison in Profit
     salvager = true,          -- count the Arcane Salvager buff on greens
     salvagerBonus = 0.5,      -- its chance of one more dust/essence, 0..1
 }
@@ -812,6 +814,10 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
         return
     end
 
+    if event == "BAG_UPDATE_DELAYED" and ns.Session then
+        ns.Session:ReconcileStock()
+    end
+
     if event == "PLAYER_MONEY" then
         ns:RequestRefresh()
         return
@@ -1099,8 +1105,10 @@ function ns:Debug()
     if self.Market and self.Market.Debug then self.Market:Debug() end
     if self.Profit and self.Profit.Analyze then
         local db = self:DB()
-        local bill = self.Bill and self.Bill:Build(self:SelectedRecipeID(), self:Quantity(), db.ownedFree)
-        local profit = bill and self.Profit:Analyze(bill, db.ownedFree)
+        local owned = db.ownedFree and not self.Profit:GuardEnabled()
+        local bill = self.Bill and self.Bill:Build(self:SelectedRecipeID(), self:Quantity(), owned)
+        local quote = self.Profit:PendingOrder(bill)
+        local profit = bill and self.Profit:Analyze(bill, owned, quote)
         if profit then
             self:Print(("profit: route=%s value=%s cut=%g%% full=%s sell=%s de=%s"):format(
                 tostring(profit.bestRoute), tostring(profit.bestProfit),
@@ -1116,8 +1124,8 @@ function ns:Debug()
             else
                 self:Print("  de: " .. tostring(profit.deReason or "unavailable"))
             end
-            local best, reason = self.Profit:BestCrafts(bill, nil, db.ceilingOn and db.ceilingCopper,
-                db.ownedFree, db.ceilingOn and db.ceilingTotalCopper)
+            local best, reason = self.Profit:BestCrafts(bill, quote and bill.crafts, db.ceilingOn and db.ceilingCopper,
+                owned, db.ceilingOn and db.ceilingTotalCopper, quote and quote.adjustment)
             if best then
                 self:Print(("  best batch: %d crafts, %s, profit=%s, material cap=%s, affordable cap=%s"):format(
                     best.crafts, tostring(best.route), self:Money(best.profit),
@@ -1174,6 +1182,8 @@ local function PrintHelp()
     ns:Print("|cffffd100/cp markethelp|r - what MARKET, short, thin, 0% and the other labels mean")
     ns:Print("|cffffd100/cp marketclear|r - forget the learned normal prices")
     ns:Print("|cffffd100/cp profit|r - open the sell/disenchant profit breakdown")
+    ns:Print("|cffffd100/cp roi <percent>|r - minimum ROI per additional craft")
+    ns:Print("|cffffd100/cp risk <0-100>|r - maximum share of scanned profit a higher quote can use")
     ns:Print("|cffffd100/cp session|r - this auction house visit: spent, returning, and previous visits")
     ns:Print("|cffffd100/cp ceiling [per|total] <gold> [silver]|r - cap one craft or the whole batch")
     ns:Print("|cffffd100/cp cut <percent>|r - auction house cut used by the profit estimate (default 5)")
@@ -1321,6 +1331,21 @@ local function HandleCommand(input)
                 end
             end
         end
+    elseif command == "roi" or command == "risk" then
+        local key = command == "roi" and "minROI" or "profitRisk"
+        local value = tonumber(rest)
+        if rest:lower() == "off" then
+            ns:DB()[key] = false
+        elseif value and value >= 0 and value <= (key == "minROI" and 9999 or 100) then
+            ns:DB()[key] = value
+        elseif rest ~= "" then
+            ns:Print("Use /cp " .. command .. (key == "minROI" and " 0-9999" or " 0-100") .. " or off.")
+            return
+        end
+        local setting = ns:DB()[key]
+        ns:Print((key == "minROI" and "Minimum ROI " or "Maximum profit drop ")
+            .. (setting and (setting .. "%") or "off"))
+        ns:RequestRefresh()
     elseif command == "cut" then
         local value = tonumber(rest)
         if value and value >= 0 and value <= 50 then
@@ -1347,6 +1372,7 @@ local function HandleCommand(input)
         db.qty, db.includeBank, db.autoShow, db.pinned, db.point = 5, false, true, nil, nil
         db.checkMail = true
         db.ahCut = 5
+        db.minROI, db.profitRisk = 0, 10
         db.trace = false
         db.marketTimingOpen = true
         db.marketTimingTab = nil

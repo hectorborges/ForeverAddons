@@ -151,6 +151,7 @@ function Purchase:Fail(itemID, text)
     local state = states[itemID]
     if state then
         state.phase = "failed"
+        state.reason = text
         state.at = now()
     end
     status(text, "warn")
@@ -171,6 +172,8 @@ function Purchase:Ready(itemID, data, text)
     state.quote = data.quote
     state.listing = data.listing
     state.quantity = data.quantity or state.quantity
+    local ok, reason = ns.Plan:Check(state)
+    if not ok then return self:Fail(itemID, reason) end
     status(text, "warn")
     repaint()
 end
@@ -254,7 +257,7 @@ function Purchase:CheckResults(force)
     local ah = api()
     if state.commodity ~= false and ah and ah.StartCommoditiesPurchase then
         local ok, answer = pcall(ah.StartCommoditiesPurchase, waiting.itemID, waiting.quantity)
-        if ok and not (type(answer) == "string" and answer ~= "") then
+        if ok and answer ~= false and not (type(answer) == "string" and answer ~= "") then
             quoting = { itemID = waiting.itemID, quantity = waiting.quantity, at = now() }
             self.quoting = quoting
             status(("Pricing %d x %s…"):format(waiting.quantity, ns:ItemName(waiting.itemID)), "info")
@@ -269,10 +272,17 @@ end
 -- The click
 --------------------------------------------------------------------------------
 
-function Purchase:Click(itemID, quantity)
+function Purchase:Click(itemID, quantity, row)
     itemID = tonumber(itemID)
     if not itemID then return end
-    quantity = math.max(1, math.floor(tonumber(quantity) or 1))
+    quantity = math.floor(tonumber(quantity) or 0)
+    row = row or (ns.UI and ns.UI.selectedEntry)
+    if not row or quantity <= 0 then
+        self:Forget(itemID)
+        status("No eligible purchase. Select a deal and verify prices.", "warn")
+        return
+    end
+    local batch = ns.Plan:Batch(row)
 
     if not ns.Prices:IsOpen() then
         ns:Notify("Open the auction house first - buying happens there.", "warn")
@@ -281,6 +291,9 @@ function Purchase:Click(itemID, quantity)
 
     local phase, state = self:State(itemID)
     if phase == "ready" then
+        if state.batch ~= batch or quantity ~= state.quantity then
+            return self:Fail(itemID, "The quantity changed. Request a fresh quote.")
+        end
         return self:Buy(state)
     end
     if phase == "looking" then
@@ -305,8 +318,13 @@ function Purchase:Click(itemID, quantity)
     awaiting, quoting = nil, nil
     self.awaiting, self.quoting = nil, nil
 
+    if not batch.count then batch.count = quantity end
     states[itemID] = { itemID = itemID, phase = "looking", at = now(),
+                       batch = batch, count = batch.count, row = row,
                        quantity = quantity, commodity = commodity, key = key }
+    local target = states[itemID]
+    local allowed, reason = ns.Plan:Check(target, true)
+    if not allowed then return self:Fail(itemID, reason) end
     repaint()
 
     -- Commodities are bought by quantity, so the client is asked to price the
@@ -314,12 +332,12 @@ function Purchase:Click(itemID, quantity)
     local ah = api()
     if commodity ~= false and ah and ah.StartCommoditiesPurchase then
         local ok, answer = pcall(ah.StartCommoditiesPurchase, itemID, quantity)
-        if ok and not (type(answer) == "string" and answer ~= "") then
+        if ok and answer ~= false and not (type(answer) == "string" and answer ~= "") then
             quoting = { itemID = itemID, quantity = quantity, at = now() }
             self.quoting = quoting
             status(("Pricing %d x %s…"):format(quantity, ns:ItemName(itemID)), "info")
             C_Timer.After(LOOKUP_TIMEOUT, function()
-                if quoting and quoting.itemID == itemID then
+                if quoting and quoting.itemID == itemID and states[itemID] == target then
                     quoting, Purchase.quoting = nil, nil
                     Purchase:Lookup(itemID, key, quantity)
                 end
@@ -334,6 +352,12 @@ end
 function Purchase:Buy(state)
     local ah = api()
     local itemID = state.itemID
+    local phase, current = self:State(itemID)
+    if phase ~= "ready" or current ~= state or not ns.Prices:IsOpen() then
+        return self:Fail(itemID, "The quote expired. Request it again.")
+    end
+    local allowed, reason = ns.Plan:Check(state)
+    if not allowed then return self:Fail(itemID, reason) end
     local name = ns:ItemName(itemID)
     local quantity = math.max(1, math.floor(state.quantity or 1))
 
@@ -342,11 +366,16 @@ function Purchase:Buy(state)
             self:Fail(itemID, "This client cannot confirm a purchase.")
             return
         end
+        local cp = _G.CraftPlanPricing
+        local tracked = cp and cp.BeginReceipt and cp.EndReceipt and cp.BeginReceipt()
         local ok, err = pcall(ah.ConfirmCommoditiesPurchase, itemID, quantity)
+        ok = ok and err ~= false and not (type(err) == "string" and err ~= "")
+        if tracked then pcall(cp.EndReceipt, ok, itemID, quantity, state.quote.total, state.planned) end
         if not ok then
             self:Fail(itemID, "The auction house refused that purchase: " .. tostring(err))
             return
         end
+        ns.Plan:Record(state)
         self:Bought(itemID, ("Bought %d x %s for %s."):format(
             quantity, name, ns.Money(state.quote.total or 0)))
         return
@@ -358,11 +387,16 @@ function Purchase:Buy(state)
             self:Fail(itemID, "This client cannot buy auctions.")
             return
         end
+        local live = self:Cheapest(state.key)
+        if not live or live.auctionID ~= listing.auctionID or live.price ~= listing.price then
+            return self:Fail(itemID, "The listing changed. Request a new price.")
+        end
         local ok, err = pcall(ah.PlaceBid, listing.auctionID, listing.price)
-        if not ok then
+        if not ok or err == false or (type(err) == "string" and err ~= "") then
             self:Fail(itemID, "The auction house refused that bid: " .. tostring(err))
             return
         end
+        ns.Plan:Record(state)
         local bought = listing.quantity or 1
         local text = ("Bought %d x %s for %s."):format(bought, name, ns.Money(listing.price))
         if quantity > bought then
@@ -413,8 +447,8 @@ function Purchase:OnQuote(unitPrice, totalPrice)
     if not request then return end
     quoting, self.quoting = nil, nil
 
-    local state = states[request.itemID]
-    if not state then return end
+    local phase, state = self:State(request.itemID)
+    if phase ~= "looking" or not state or state.quantity ~= request.quantity then return end
 
     totalPrice = tonumber(totalPrice) or 0
     if totalPrice <= 0 then
@@ -464,11 +498,11 @@ driver:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
 
     elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
-        -- The player pressed the auction house's own Buy button for a quote we
-        -- were holding: that row is bought too.
+        -- This notification carries no reliable receipt for the staged order.
+        -- Another buyer can fire it. Never claim a purchase from it.
         for itemID, state in pairs(states) do
             if state.phase == "ready" then
-                Purchase:Bought(itemID, ("Bought %s."):format(ns:ItemName(itemID)))
+                Purchase:Forget(itemID)
             end
         end
 

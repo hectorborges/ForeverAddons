@@ -283,9 +283,9 @@ function SessionUI:Create()
     SetColor(visitSub, COLOR_DIM)
 
     local rows = {
-        { key = "spent", label = "SPENT" },
+        { key = "spent", label = "CRAFT COST" },
         { key = "receive", label = "WILL RECEIVE" },
-        { key = "profit", label = "CASH PROFIT" },
+        { key = "profit", label = "NET PROFIT" },
     }
     for index, def in ipairs(rows) do
         local y = -100 - (index - 1) * 18
@@ -355,11 +355,11 @@ function SessionUI:Create()
 
     local historyColumns = {
         { "WHEN", 4, 52, "LEFT" },
-        { "RECIPE", 60, 152, "LEFT" },
-        { "CRAFTS", 214, 34, "RIGHT" },
-        { "SPENT", 252, 58, "RIGHT" },
-        { "RETURN", 314, 58, "RIGHT" },
-        { "RESULT", 376, 40, "RIGHT" },
+        { "RECIPE", 60, 113, "LEFT" },
+        { "CRAFTS", 175, 49, "RIGHT" },
+        { "COST", 226, 60, "RIGHT" },
+        { "RETURN", 288, 62, "RIGHT" },
+        { "PROFIT", 352, 65, "RIGHT" },
     }
     for _, column in ipairs(historyColumns) do
         local label = Font(historyGroup, "GameFontNormalSmall", "TOPLEFT",
@@ -371,11 +371,11 @@ function SessionUI:Create()
 
     local historyCells = {
         { 4, 52, "GameFontHighlightSmall", "LEFT" },
-        { 60, 152, "GameFontHighlightSmall", "LEFT" },
-        { 214, 34, "GameFontHighlightSmall", "RIGHT" },
-        { 252, 58, "GameFontHighlightSmall", "RIGHT" },
-        { 314, 58, "GameFontHighlightSmall", "RIGHT" },
-        { 376, 40, "GameFontHighlightSmall", "RIGHT" },
+        { 60, 113, "GameFontHighlightSmall", "LEFT" },
+        { 175, 49, "GameFontHighlightSmall", "RIGHT" },
+        { 226, 60, "GameFontHighlightSmall", "RIGHT" },
+        { 288, 62, "GameFontHighlightSmall", "RIGHT" },
+        { 352, 65, "GameFontHighlightSmall", "RIGHT" },
     }
     for index = 1, HISTORY_ROWS do
         CreateRow(historyGroup, index, -HISTORY_HEAD, historyCells, historyRows)
@@ -532,9 +532,10 @@ function SessionUI:PaintVisit()
     visitSub:SetText(sub)
 
     -- SPENT
-    visitValues[1]:SetText(ns.Session:SpentText(visit))
+    visitValues[1]:SetText(ns.Session:CostText(visit))
     SetColor(visitValues[1], COLOR_TEXT)
     local note = visit.count == 1 and "1 purchase" or ("%d purchases"):format(visit.count)
+    if visit.cost then note = "AH paid " .. ns.Session:SpentText(visit) end
     if visit.unpriced > 0 then
         note = note .. ("  -  %d unpriced"):format(visit.unpriced)
     end
@@ -570,7 +571,7 @@ function SessionUI:PaintVisit()
         local text, color = Signed(visit.profit)
         visitValues[3]:SetText(text)
         SetColor(visitValues[3], color)
-        visitNotes[3]:SetText("return minus spend")
+        visitNotes[3]:SetText("return minus craft cost")
     else
         visitValues[3]:SetText("--")
         SetColor(visitValues[3], COLOR_DIM)
@@ -678,7 +679,21 @@ local function HistoryTooltip(entry)
                 entry.crafts, entry.outputCount or 0))
         end
     end
-    lines[#lines + 1] = Tip(("Spent    %s"):format(ns.Session:SpentText(entry)))
+    lines[#lines + 1] = Tip(("AH paid    %s"):format(ns.Session:SpentText(entry)))
+    local cost = ns.Session:Cost(entry)
+    if entry.cost then
+        for _, line in ipairs(entry.cost.supplies) do
+            local value = (line.paid or 0) + line.copper * (1 - (line.bought or 0) / line.quantity)
+            lines[#lines + 1] = Tip(("Vendor   %dx %s  %s%s"):format(line.quantity,
+                ns:ItemName(line.itemID), line.bought == line.quantity and "" or "~", Money(value)))
+        end
+        lines[#lines + 1] = Tip("Craft cost    " .. ns.Session:CostText(entry))
+    elseif not entry.accountingVersion then
+        lines[#lines + 1] = Tip("Older visit. Only AH payments were recorded.", COLOR_AMBER)
+        if entry.receive and (entry.unpriced or 0) == 0 then
+            lines[#lines + 1] = Tip("Cash after AH payment    " .. Signed(entry.receive - entry.spend))
+        end
+    end
     if entry.reason == "reload" then
         lines[#lines + 1] = Tip("Ended by a UI reload", COLOR_AMBER)
     end
@@ -693,16 +708,17 @@ local function HistoryTooltip(entry)
             lines[#lines + 1] = Tip(("         %s before the %g%% cut"):format(
                 Money(entry.gross), (entry.cut or 0) * 100))
         end
-        if (entry.unpriced or 0) == 0 then
-            lines[#lines + 1] = Tip(("Cash     %s%s"):format(
-                entry.receive - entry.spend >= 0 and "+" or "-",
-                Money(math.abs(entry.receive - entry.spend))),
-                entry.receive - entry.spend >= 0 and COLOR_GREEN or COLOR_RED)
+        if cost then
+            local profit = entry.receive - cost
+            lines[#lines + 1] = Tip(("Net profit    %s%s%s"):format(
+                profit >= 0 and "+" or "-", Money(math.abs(profit)),
+                cost > 0 and (" (%.2f%% ROI)"):format(100 * profit / cost) or ""),
+                profit >= 0 and COLOR_GREEN or COLOR_RED)
         end
     else
         lines[#lines + 1] = Tip("Returns  unknown", COLOR_AMBER)
     end
-    if entry.materials then
+    if entry.materials and not entry.cost then
         lines[#lines + 1] = Tip(("Materials %s at that visit's prices"):format(
             Money(entry.materials)))
     end
@@ -713,7 +729,10 @@ local function HistoryTooltip(entry)
             if index > 6 then break end
             lines[#lines + 1] = Tip(("  %dx %s  %s"):format(line.quantity,
                 ns:ItemName(line.itemID),
-                line.copper and ((line.estimate and "~" or "") .. Money(line.copper)) or "?"))
+                line.copper and ((line.estimate and "~" or "") .. ns:Money(line.copper)) or "?"))
+            if line.planned then
+                lines[#lines + 1] = Tip("  Scan estimate " .. ns:Money(line.planned))
+            end
         end
         local more = (entry.more or 0) + math.max(0, #entry.purchases - 6)
         if more > 0 then lines[#lines + 1] = Tip(("  and %d more"):format(more)) end
@@ -742,7 +761,7 @@ function SessionUI:PaintHistory()
 
     local words = ("%d visit%s"):format(totals.count, totals.count == 1 and "" or "s")
     local cashColor = totals.profit >= 0 and COLOR_GREEN or COLOR_RED
-    historySummary:SetText(("%s  -  spent %s  -  returned %s  -  |cff%s%s%s|r"):format(
+    historySummary:SetText(("%s  -  cost %s  -  return %s  -  |cff%s%s%s|r"):format(
         words, Money(totals.spend), Money(totals.receive), Hex(cashColor),
         totals.profit >= 0 and "+" or "-", Money(math.abs(totals.profit))))
     SetColor(historySummary, COLOR_TEXT)
@@ -785,17 +804,18 @@ function SessionUI:PaintHistory()
             end
             SetColor(row.text[3], COLOR_DIM)
 
-            row.text[4]:SetText(ns.Session:SpentText(entry))
+            local cost = ns.Session:Cost(entry)
+            row.text[4]:SetText(ns.Session:CostText(entry))
             SetColor(row.text[4], COLOR_TEXT)
 
             if entry.receive then
                 row.text[5]:SetText((entry.uncertain and "~" or "") .. Money(entry.receive))
                 SetColor(row.text[5], COLOR_CYAN)
-                if (entry.unpriced or 0) > 0 then
+                if not cost then
                     row.text[6]:SetText("?")
                     SetColor(row.text[6], COLOR_AMBER)
                 else
-                    local text, color = Signed(entry.receive - entry.spend)
+                    local text, color = Signed(entry.receive - cost)
                     row.text[6]:SetText(text)
                     SetColor(row.text[6], color)
                 end
@@ -898,7 +918,8 @@ function SessionUI:Toggle(tab)
         return
     end
     if tab then ns:DB().sessionTab = tab end
-    if not ns:DB().sessionPoint then Place() end
+    -- A new frame has no anchor until Place restores the saved position.
+    Place()
     frame:Show()
     self:Refresh()
 end

@@ -336,7 +336,13 @@ FinishPass = function(fromGroups)
                 record.summary = list.summary or false
                 record.source = "browse"
                 record.at = time()
-                ns.Prices:Set(itemID, record, "browse")
+                local prior = ns.Prices:Get(itemID)
+                -- Keep recent depth only if the fresh minimum still agrees.
+                -- A cheaper listing can turn a previously hidden item into a deal.
+                if not (record.summary and prior and prior.low == record.low and prior.complete and not prior.summary
+                    and prior.source ~= "browse" and (ns.Prices:Age(itemID) or math.huge) <= 600) then
+                    ns.Prices:Set(itemID, record, "browse")
+                end
                 stored = stored + 1
             end
         else
@@ -383,7 +389,7 @@ FinishPass = function(fromGroups)
     if #missing > 0 and ns.Prices:IsOpen() then
         C_Timer.After(0.2, function()
             if scan.token == token and not scan.running then
-                ns.Prices:Enqueue(missing, "replace")
+                ns.Prices:Enqueue(missing, "replace", stored)
             end
         end)
     end
@@ -459,6 +465,7 @@ function FastScan:Start(plan)
     if not ns.Prices:IsOpen() then return false end
     if type(plan) ~= "table" or #plan == 0 then return false end
 
+    ns.Prices.generation = (ns.Prices.generation or 0) + 1
     scan.token = scan.token + 1
     scan.running = true
     scan.pages, scan.rows = 0, 0

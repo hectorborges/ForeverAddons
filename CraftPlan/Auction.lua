@@ -89,6 +89,7 @@ and the addon would wait for an answer that never comes.
 local function ProtectedCall(fn, ...)
     local ok, answer = pcall(fn, ...)
     if not ok then return false, tostring(answer) end
+    if answer == false then return false, "request refused" end
     if type(answer) == "string" and answer ~= "" and IsProtected(answer) then
         return false, answer
     end
@@ -216,7 +217,7 @@ end
 -- A purchase made any other way (the auction house's own Buy button,
 -- Auctionator) has no quote on this side, so the session prices it from the
 -- price book it is about to spend - before the units are taken out of it.
-function Auction:Book(itemID, quantity, paid)
+function Auction:Book(itemID, quantity, paid, planned)
     itemID, quantity = tonumber(itemID), tonumber(quantity)
     if not itemID or not quantity or quantity <= 0 then return false end
     if not (ns.Incoming and ns.Incoming.Record) then return false end
@@ -235,7 +236,7 @@ function Auction:Book(itemID, quantity, paid)
     if ns.Session then
         -- Never let the ledger break a purchase that already happened.
         pcall(ns.Session.Record, ns.Session, itemID, quantity, paid or estimate,
-            estimate and true or nil)
+            estimate and true or nil, planned)
     end
     -- The live price book still contains the units just bought.  Take them out
     -- now, otherwise the next "cost to buy" would pretend the cheap listings
@@ -273,24 +274,20 @@ function Auction:OnPurchaseCall(itemID, quantity)
 
     -- Remembered so the confirm this addon started, and the event if the client
     -- does send one, do not book the same purchase a second time.
-    self.apiBooking = { itemID = itemID, quantity = quantity, at = GetTime() }
+    self:RememberConfirmation(itemID, quantity)
     -- Never let a bug in here break the purchase the player just made.
     pcall(self.Book, self, itemID, quantity)
 end
 
---- True when the API hook has already booked this exact purchase.
-function Auction:ConsumeApiBooking(itemID, quantity)
-    local booking = self.apiBooking
-    if type(booking) ~= "table" then return false end
-    if (GetTime() - (booking.at or 0)) > 3 then
-        self.apiBooking = nil
-        return false
+-- Events can arrive out of order or more than once. A second real click
+-- still books its own purchase through the hook or our confirmation.
+function Auction:RememberConfirmation(itemID, quantity)
+    local now = GetTime()
+    self.confirmations = self.confirmations or {}
+    for key, at in pairs(self.confirmations) do
+        if now - at > QUOTE_LIFETIME then self.confirmations[key] = nil end
     end
-    if booking.itemID ~= tonumber(itemID) or booking.quantity ~= tonumber(quantity) then
-        return false
-    end
-    self.apiBooking = nil
-    return true
+    self.confirmations[itemID .. "/" .. quantity] = now
 end
 
 --- COMMODITY_PURCHASE_SUCCEEDED, when the client does send it.
@@ -298,14 +295,17 @@ function Auction:OnPurchaseSucceeded(itemID, quantity)
     itemID, quantity = tonumber(itemID), tonumber(quantity)
     if not itemID or not quantity or quantity <= 0 then return end
 
-    if self:ConsumeApiBooking(itemID, quantity) then return end
+    if self.confirming then return end
+    local at = self.confirmations and self.confirmations[itemID .. "/" .. quantity]
+    if at and GetTime() - at <= QUOTE_LIFETIME then return end
 
-    local own = self.justConfirmed
-    if own and own.itemID == itemID and (GetTime() - (own.at or 0)) < 5 then
-        self.justConfirmed = nil
-        return
-    end
-
+    -- Event-only clients have no confirmation ID. Suppress a repeated
+    -- notification in the same frame without hiding a later purchase.
+    local previous = self.lastSuccess
+    local now = GetTime()
+    if previous and previous.at == now and previous.itemID == itemID
+        and previous.quantity == quantity then return end
+    self.lastSuccess = { at = now, itemID = itemID, quantity = quantity }
     self:Book(itemID, quantity)
 end
 
@@ -432,6 +432,12 @@ function Auction:RequestQuote(itemID, quantity)
     -- A quote for another item must not be left on the Buy bar: its price is
     -- not this item's price.
     self.quote = nil
+    local reference, planned, shortfall
+    if ns.Profit then
+        local allowed
+        allowed, reference, planned, shortfall = ns.Profit:AllowOrder(itemID, quantity)
+        if not allowed then return false end
+    end
     -- Remembered so a purchase event with no arguments can still be attributed.
     self.lastRequested = { itemID = itemID, quantity = quantity }
 
@@ -446,7 +452,8 @@ function Auction:RequestQuote(itemID, quantity)
         return self:Search(itemID)
     end
 
-    self.pending = { itemID = itemID, quantity = quantity, at = GetTime() }
+    self.pending = { itemID = itemID, quantity = quantity, at = GetTime(),
+        reference = reference, planned = planned, shortfall = shortfall }
     self:SetActivity("checking", itemID,
         ("Checking the price of %d x %s"):format(quantity, ns:ItemName(itemID)))
 
@@ -473,6 +480,17 @@ function Auction:Confirm(quote)
         return false
     end
 
+    if quote.at and GetTime() - quote.at > QUOTE_LIFETIME then
+        self.quote = nil
+        self:SetActivity("error", quote.itemID, "Expired quote. Request a new one.")
+        return false
+    end
+    if quote.booked then return false end
+    if ns.Profit and not ns.Profit:AllowOrder(quote.itemID, quote.quantity, quote) then
+        self.quote = nil
+        ns:RequestRefresh()
+        return false
+    end
     self.confirming = true
     local ok, errorText = ProtectedCall(C_AuctionHouse.ConfirmCommoditiesPurchase, quote.itemID, quote.quantity)
     self.confirming = nil
@@ -491,10 +509,11 @@ function Auction:Confirm(quote)
 
     -- The quote is the receipt: it is what the client actually charges.  The
     -- session ledger takes the exact total rather than re-deriving it.
-    self:Book(itemID, quantity, quote.totalPrice)
+    quote.booked = true
+    self:Book(itemID, quantity, quote.totalPrice, quote.planned)
     -- However it was booked, a follow-up event for this same purchase must not
     -- book it a second time.
-    self.justConfirmed = { itemID = itemID, quantity = quantity, at = GetTime() }
+    self:RememberConfirmation(itemID, quantity)
 
     if ns.UI and ns.UI.FlashRow then
         ns.UI:FlashRow(itemID)
@@ -513,6 +532,10 @@ function Auction:OnPriceUpdated(unitPrice, totalPrice)
     pending.unitPrice = tonumber(unitPrice) or 0
     pending.totalPrice = tonumber(totalPrice) or 0
     pending.at = GetTime()
+    if ns.Profit and not ns.Profit:AllowOrder(pending.itemID, pending.quantity, pending) then
+        self.quote = nil
+        return
+    end
     self.quote = pending
 
     if pending.totalPrice > 0 then

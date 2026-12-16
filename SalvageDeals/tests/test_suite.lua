@@ -834,7 +834,7 @@ ok(corrected and type(corrected.note) == "string" and corrected.note:find("contr
     "and says why the measurement was ignored", corrected and corrected.note)
 ns:SetSetting("epicClassic", false)
 
--- A bracket with a real spread still trusts measurement.
+-- Two untagged casts cannot replace a variable distribution.
 local spreadItem
 for _, record in ipairs(records) do
     local item = ns:Item(record.itemID)
@@ -843,10 +843,10 @@ end
 if spreadItem then
     ns:DB().measured[spreadItem.id] = { casts = 2, mats = { [10940] = 6 } }
     local spread = ns.Disenchant:Estimate(spreadItem.id)
-    ok(spread and spread.source == "measured", "measured wins on a variable bracket",
+    ok(spread and spread.source == "table", "small samples keep the variable bracket",
         spread and spread.source)
-    ok(spread and near(spread.rows[1].perCast, 3), "and keeps the measured average",
-        spread and spread.rows[1].perCast)
+    ok(spread and spread.sampleNote and ns:Measured()[spreadItem.id].mats[10940] == 6,
+        "small samples remain saved and the estimate explains their status")
     local prior = ns:DB().meta.learned or 0
     ns:DB().meta.learned = prior + 2
     ok(ns.Learn:Forget(spreadItem.id), "one item can be forgotten")
@@ -1168,9 +1168,21 @@ local function purchaseEvent(event, ...)
 end
 
 -- Commodity: the client quotes the quantity, the second click confirms it.
+-- The guard now requires a priced selection, including an exit and every
+-- other reagent. Use a fixed vendor payout to isolate the click protocol.
+local function purchaseFixture(id,qty,price)
+    ns.UI:SelectRow(nil)
+    ns:Settings().view = "vendor"
+    ns.Prices:Set(id,{low=price, complete=true,levels={{price=price,qty=qty+10}}},"scan")
+    local fixture = {key="test:"..id,kind="craft",made=1,itemID=8193,
+        vendorValue=10000,reagentLines={{itemID=id,count=qty}}}
+    ns.Plan:Select(fixture)
+    return fixture
+end
+local leatherDeal = purchaseFixture(4304,8,296)
 ns.Purchase:ForgetAll()
 _G.MockPurchases.quote, _G.MockPurchases.confirm = nil, nil
-ns.Purchase:Click(4304, 8)
+ns.Purchase:Click(4304, 8, leatherDeal)
 ok(_G.MockPurchases.quote ~= nil, "the first click prices the commodity")
 ok(_G.MockPurchases.quote and _G.MockPurchases.quote.quantity == 8,
     "and asks for the amount the recipe needs", _G.MockPurchases.quote and _G.MockPurchases.quote.quantity)
@@ -1186,7 +1198,7 @@ ok(held and held.quote and held.quote.total == 2368, "the quoted total is kept",
 ok(ns.Purchase:Hint(4304) == "click to buy", "the row says what the next click does",
     ns.Purchase:Hint(4304))
 
-ns.Purchase:Click(4304, 8)
+ns.Purchase:Click(4304, 8, leatherDeal)
 ok(_G.MockPurchases.confirm ~= nil, "the second click confirms the purchase")
 ok(_G.MockPurchases.confirm and _G.MockPurchases.confirm.quantity == 8,
     "for the same quantity", _G.MockPurchases.confirm and _G.MockPurchases.confirm.quantity)
@@ -1196,9 +1208,10 @@ ok(ns.Purchase:State(4304) == "bought", "a bought row turns green", ns.Purchase:
 SetMockItemAuctions(5507, { { 3800, 1, 9001 }, { 6000, 1, 9002 } })
 SetMockAuctionInfo(9001, { quantity = 1, buyoutAmount = 3800 })
 SetMockAuctionInfo(9002, { quantity = 1, buyoutAmount = 6000 })
+local spyglassDeal = purchaseFixture(5507,1,3800)
 ns.Purchase:ForgetAll()
 _G.MockPurchases.bid = nil
-ns.Purchase:Click(5507, 1)
+ns.Purchase:Click(5507, 1, spyglassDeal)
 ok(ns.Purchase:State(5507) == "looking", "an item auction starts by looking it up",
     ns.Purchase:State(5507))
 
@@ -1209,7 +1222,7 @@ local _, itemHeld = ns.Purchase:State(5507)
 ok(itemHeld and itemHeld.listing and itemHeld.listing.price == 3800,
     "and it is the cheapest one", itemHeld and itemHeld.listing and itemHeld.listing.price)
 
-ns.Purchase:Click(5507, 1)
+ns.Purchase:Click(5507, 1, spyglassDeal)
 ok(_G.MockPurchases.bid ~= nil, "the second click places the bid")
 ok(_G.MockPurchases.bid and _G.MockPurchases.bid.auctionID == 9001,
     "on the listing it held", _G.MockPurchases.bid and _G.MockPurchases.bid.auctionID)
@@ -1220,13 +1233,14 @@ SetMockItemAuctions(3864, { { 979, 20, 9100 } })
 SetMockAuctionInfo(9100, { quantity = 20, buyoutAmount = 19580 })
 ns.Purchase:ForgetAll()
 _G.MockPurchases.bid = nil
-ns.Purchase:Click(3864, 1)
+ns.Purchase:Click(3864, 1, purchaseFixture(3864,1,979))
 purchaseEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 FlushMockTimers()
 ok(ns.Purchase:State(3864) == "lot", "a multi-item lot is offered, not bought blind",
     ns.Purchase:State(3864))
 ok(_G.MockPurchases.bid == nil, "and no bid is placed for it")
 ns.Purchase:ForgetAll()
+ns:Settings().view = "salvage"
 
 --------------------------------------------------------------------------------
 -- 16. The detail panel shows every material, and searches both halves
@@ -1257,13 +1271,22 @@ if tall then
     ok(line.clickItem == tall.reagentLines[1].itemID, "the row knows what it buys", line.clickItem)
     ok(type(line:GetScript("OnClick")) == "function", "and takes a click")
 
-    -- The click really goes through Purchase: the first one starts pricing it.
+    -- Price the entire deal before checking its first purchase.
+    ns:Settings().view = "vendor"
+    local oldPayout = tall.vendorValue
+    tall.vendorValue = 100000
+    for _, input in ipairs(tall.reagentLines) do
+        ns.Prices:Set(input.itemID,{low=1,complete=true,levels={{price=1,qty=5000}}},"scan")
+    end
+    ns.UI:RefreshDetail()
     ns.Purchase:ForgetAll()
     local before = _G.MockPurchases.quote
     local onClick = line:GetScript("OnClick")
     if onClick then onClick(line) end
     ok(_G.MockPurchases.quote ~= before, "clicking the row prices that material")
     ns.Purchase:ForgetAll()
+    tall.vendorValue = oldPayout
+    ns:Settings().view = "salvage"
 
     -- "Search materials" includes what the craft disenchants into.
     local captured
@@ -1417,6 +1440,9 @@ do
     ok(craft.cost == 400 and craft.costComplete, "available alternative beats a short quote")
     ok(near(craft.deNet, 287.85) and near(craft.deGross, 303), "three outputs priced per craft")
     ok(near(buy.deNet, 95.95) and near(buy.deGross, 101), "buy row remains per item")
+    ok(near(craft.seconds, s.craftSeconds + 3*s.deSeconds) and
+        near(craft.gph, craft.profit * 0.36 / craft.seconds), "craft time counts all three disenchant casts")
+    ok(near(buy.seconds, s.buySeconds + s.deSeconds), "buy time covers only one disenchant")
     ok(craft.breakEven == 287 and buy.breakEven == 95, "whole-copper ceilings round down")
     ok(craft.affordUnits == 2 and buy.affordUnits == 2, "only affordable individual items count")
     ok(craft.best < 0 and buy.best > 0, "a loss cannot win the BEST ranking")
@@ -1429,6 +1455,8 @@ do
     craft, buy = ns.Model:Row(1), ns.Model:RowByKey("buy:10504")
     ok(craft.breakEven == 3*7770 and craft.affordUnits == 2, "vendor limit is per item")
     ok(buy.vendorProfit == 770 and buy.confidence == 3, "vendor floor for a buy row ignores stale DE")
+    ok(near(buy.seconds, s.buySeconds) and near(craft.seconds, s.craftSeconds),
+        "vendor routes spend no time disenchanting")
     ns.Catalog.Records = original
 
     ns.FastScan:Reset()
@@ -1480,6 +1508,44 @@ do
     ok(MockBrowseRequests() == 45, "fast scans reach all categories in a large price plan")
     local last = ns.Prices:Get(ids[45])
     ok(last and last.complete and last.units == 2, "repeated snapshots do not inflate available units")
+end
+
+--------------------------------------------------------------------------------
+-- 12. The pass is sliced, and only items a row reads wake it up
+--------------------------------------------------------------------------------
+
+do
+    local settings = ns:Settings()
+    settings.onlyProfitable, settings.minMargin, settings.minProfit = false, 0, 0
+    ns.Model:Rebuild()
+    local syncRows = #ns.Model.rows
+    local syncVisible, syncPriced = #ns.Model:Visible(), ns.Model:Counts().priced
+
+    -- Nothing is swapped in until the pass is complete: a half-built catalogue
+    -- must never be visible to the window, a tooltip or Undercut Lab.
+    ns.Model.rows, ns.Model.visibleRows = {}, {}
+    ns.Model:RebuildAsync()
+    ok(#ns.Model.rows == 0, "a sliced pass leaves the old tables in place")
+    FlushMockTimers(5000)
+    ok(#ns.Model.rows == syncRows and #ns.Model:Visible() == syncVisible
+        and ns.Model:Counts().priced == syncPriced,
+        "the sliced pass ranks exactly what the synchronous one does",
+        ("%d/%d/%d vs %d/%d/%d"):format(#ns.Model.rows, #ns.Model:Visible(),
+            ns.Model:Counts().priced, syncRows, syncVisible, syncPriced))
+
+    -- A burst of requests (a dungeon streams item data in) is one pass, not one
+    -- pass per event: the second and third only ask for another afterwards.
+    ns.Model:RebuildAsync()
+    ns.Model:RebuildAsync()
+    ns.Model:RebuildAsync()
+    FlushMockTimers(5000)
+    ok(#ns.Model.rows == syncRows and #ns.Model:Visible() == syncVisible,
+        "a burst of requests still ends with one ranked catalogue")
+
+    local record = ns.Catalog:Records()[1]
+    ok(ns.Catalog:UsesItem(record.itemID), "an output item wakes the ranking")
+    ok(ns.Catalog:UsesItem(record.reagents[1].ids[1]), "a reagent wakes the ranking")
+    ok(not ns.Catalog:UsesItem(999999), "an item no recipe mentions does not")
 end
 
 --------------------------------------------------------------------------------

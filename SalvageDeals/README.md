@@ -1,15 +1,44 @@
 # Salvage Deals
 
-Ranks every craftable item in the game two ways, from the same live price book:
-
-* **Salvage deals** — what its disenchant materials actually sell for, so "craft
-  it, break it, sell what falls out" stops being a trick you know about one item.
-* **Vendor flips** — what a vendor pays for the finished item, minus the cost of
-  the materials, for **every** recipe including the ones that cannot be
-  disenchanted (potions, food, bags, wands).
+Compare crafting equipment and buying it directly to disenchant. The ranking
+uses the recipe catalogue, equipment prices and expected material proceeds
+after the auction cut. The vendor tab compares merchant payouts.
 
 Built for the **WoW: Forever** client (Interface `16001`, `AllowLoadGameType:
 forever`). `/sd` opens it.
+
+## Find the fastest disenchant deals
+
+1. At the auction house type **`/sd top`**. This opens **Discover G/H**,
+   clears its temporary search, includes both routes and sorts by estimated
+   gold per active hour. **All deals** does the same in the window.
+2. Set **Arcane Salvager** to match how you plan to disenchant. Enter your
+   average seconds per purchase, craft and disenchant in the left panel.
+   Press Enter for each change. Include the overhead you spend on each action.
+3. Click **Scan prices**. Choose **Buy and DE** or **Craft and DE** for a
+   temporary comparison within that route. Reopening Discovery resets the
+   route, search and sort. **Filtered DE** keeps your usual filters.
+4. Click **Verify top 10** to look up prices for up to ten visible rows
+   in order. It skips recent full searches, shares lookups across rows,
+   and spends no gold. Prices can move and the list reranks. Repeat to
+   check additional rows, or select one row and click **Verify**.
+5. Review the selected quantity, total investment, expected net profit and
+   **Batch** gold/hour. This rate uses the selected quantity's cost across
+   price tiers. The main table compares a single buy or a single craft.
+
+| Marker | Meaning |
+|---|---|
+| `~` | Optimistic hourly estimate assuming the minimum input price holds across the whole recipe. Verify quantities first. |
+| `!` | The deal appears profitable but exceeds a spending limit or misses a profit or ROI minimum. Hover for the reason. The purchase checks still apply. |
+| `Craft?` | The addon hasn't confirmed that you know the recipe. Open the profession to check. Buying equipment needs no recipe. |
+| Amber buy cost | The scan found a minimum price. Verify current auctions before sizing the purchase. |
+| `Short` | The observed supply cannot cover one craft. No hourly rate is projected. |
+
+Discovery looks for positive DE estimates among available recipes and priced
+equipment in the catalogue. It includes deals outside the usual display
+filters, even if `/sd buys off` is set for Filtered DE. It still needs input
+prices and a disenchant estimate. Missing sale prices contribute zero and
+suppress the hourly rate. For an absent result try `/sd why mithril`.
 
 ```
 +----------------------------------------------------------------------------------+
@@ -18,7 +47,7 @@ forever`). `/sd` opens it.
 +-----------+----------------------------------------------------------------------+
 | PROFESSION| [ Search item, reagent, profession ]        [Refresh] [Stop] [Scan]   |
 |  All   2311|----------------------------------------------------------------------|
-|  Alchemy 196| #  CRAFTED ITEM                 PROFESSION   COST   DE VALUE  PROFIT |
+|  Alchemy 196| #  CRAFTED ITEM                 PROFESSION   COST   DE NET    PROFIT |
 |  Blacksm 507| 1  [i] Green Lens · 49          Engineering  3g 10s   8g 55s  +5g 45s |
 |  ...       | 2  [i] Bloodvine Lens · 65      Engineering  4g 20s  11g 02s  +6g 82s |
 |            | ...                                                                  |
@@ -64,7 +93,7 @@ and ranks the results, so the Green Lens of the week floats to the top by itself
 | In this build / this season? | the client's item database (`C_Item.GetItemInfoInstant`), the bundled build stamp, and `C_Seasons.GetActiveSeason()` | 159 recipes are not in the client build (128 Season of Discovery recipes the server never took, 31 removed by the patch), and another 159 are Season of Discovery recipes the client ships but a Forever realm does not release. All 318 are hidden by default and never scanned; on a real SoD realm the season check releases the 159 again. |
 | Item facts | `C_Item` first, bundled catalogue second | quality, class, item level and vendor price decide the disenchant bracket and the vendor floor. |
 | Disenchant odds | Classic/Forever bracket table in `Disenchant.lua` | The same table CraftPlan and Forever Disenchant Guide settled on after reconciling Auctionator's measured rows, Disenchant Buddy and the wiki; disputed rows are marked and surfaced in the tooltip. |
-| Real results | the addon watches your own disenchants | A cast plus a bag diff identifies the item, the `You receive loot:` line gives the exact result, and the average replaces the table for that item. Custom items with no table can be *taught*. A bracket with a fixed outcome (one shard at 100%) is never overruled by a contradicting measurement — batched loot can inflate a count, so the table wins and the tooltip says so. |
+| Real results | the addon watches your own disenchants | A cast and a bag change identify the item. The loot message supplies the result. Variable brackets use the table until 100 matching observations. An item without a table can use recorded drops immediately. A fixed outcome wins over a contradictory observation. |
 | Prices | the live auction house, `C_AuctionHouse` | This client has no external price feed, so a typed-in or third-party price would invent deals. |
 
 ### The brackets this server changes
@@ -175,29 +204,71 @@ sweep directly, and turning **fast scan** off (`/sd fast off`) keeps every price
 on it.
 
 * the first scan walks the current price list;
-* after that, **Scan prices** only refreshes what is missing or older than six
-  hours, so a routine visit takes seconds;
+* **Scan prices** uses a fresh browse sweep when fast scan is enabled and
+  supported. This picks up price changes even on recently searched gear.
+  A changed minimum replaces older depth and requires a new quantity check.
+  With only slow scanning available, the button fills missing and stale prices.
+* `/sd scan` fills gaps and refreshes prices older than six hours.
 * `/sd scan all` re-prices everything; `/sd scan full` does it the slow, exact
   way;
 * the footer shows progress, and **Stop** cancels without losing what was priced.
+
+When the fast scan checks gaps, the footer keeps the browse count visible.
+The extra prices count covers only the follow-up searches. A completed
+search without a buyout is counted separately from a failed request.
 
 Exact searches are paced to stay under the client's documented limit
 (~100/minute), retried once if the server drops one, and read in full when the
 result set is paginated. Prices are remembered per realm and faction for 30 days;
 the age of the oldest price behind a row is always shown.
 
-## The window
+## Protecting a purchase
 
-* **Two tabs** — `Salvage deals` and `Vendor flips` under the title. The tab
-  changes which profit the whole window ranks: disenchant value or vendor
-  payout. The `DE VALUE` column becomes `VENDOR`.
+1. Select the craft or finished item in `/sd`. The ranking is per craft or
+   per item. **Verify** requests exact listings for the selection. A fast
+   browse minimum can identify a candidate, but cannot establish the cost
+   of buying every listed unit. Rows that need a quantity check say **Verify**.
+2. Review **Use N** for the best affordable quantity. Press it to preview
+   the full batch. You can also type `/sd batch 131` or select **x1**.
+   The model walks ascending unit prices, checks every additional craft,
+   and stops at the available listings, wallet, spending caps or profit
+   floor. It considers up to 999 crafts or 40 direct purchases. It assumes
+   a fresh order, with no credit for unrelated stock already in your bags.
+3. Click the material or Buy button to request its current quote. Review the
+   new cost and expected profit, then click again to buy. The addon checks
+   prices, limits and quantity on both clicks and when the quote arrives.
+   A stale price, missing price, changed order or excessive quote stops
+   checkout. Verify again and review the new selection.
+4. The selection retains receipts across row switches during this UI session.
+   **New x1** starts a new batch. A UI reload also clears the working batch.
+   Commodity orders pass their actual quote to CraftPlan's AH ledger when
+   it is loaded. Vendor inputs use CraftPlan's learned merchant offers.
+   Buy those supplies at the merchant. Purchases through other controls
+   are outside Salvage Deals' protection.
+
+The effective ROI floor is the higher of Salvage Deals' margin and
+CraftPlan's minimum ROI. The maximum drop in expected profit defaults to
+CraftPlan's setting or 10% when running standalone. A local `/sd risk 5`
+can tighten that allowance. With a 10% allowance and 6g of projected profit,
+all higher quotes in the selection together can consume up to 60s.
+`/sd risk inherit` restores the inherited limit. A new verification
+establishes a new reference.
+
+Disenchant deals use Salvage Deals' own output prices, auction cut, Salvager
+setting and measured yields. The panel shows the sample count for measured
+values. Small samples can be misleading. Vendor flips use the merchant
+payout. A commodity quote gives a total, so the marginal check scales the
+verified price tiers proportionally. The batch cost uses the quoted total.
+
+## The window
+* **Discover G/H** compares both routes. **Filtered DE** uses your saved
+  display filters. **Vendor flips** changes the payout column to `VENDOR`.
 * **Profession rail** — every profession with its craft count, plus quality
   chips and the two filters that matter: profitable only, and recipes you have
   actually learned (that one only filters after a profession window has been
   verified).
-* **Margin floor** — the toolbar's `MARGIN >=` box defaults to **10%**, so a
-  craft that earns 2% on its materials is hidden rather than ranked. Set it to
-  `0` (or `/sd margin 0`) to see everything.
+* **Margin floor** defaults to 10% on a new profile. `/sd margin 0` clears
+  the local floor. A higher CraftPlan minimum still applies.
 * **Profit floor** — the `MIN PROFIT` box defaults to **1s**, so crafts that
   earn copper-level profits are hidden; the footer shows the active floors.
 * **Columns** — cost, expected disenchant value after the 5% cut, profit,
@@ -206,6 +277,25 @@ the age of the oldest price behind a row is always shown.
   bracket), red = a price is missing.
 * **BEST** multiplies profit by the absolute margin so losses stay negative.
   The best positive score on screen sets the scale at `100`.
+* **DE NET** shows expected sale proceeds after the auction cut. Select a
+  row to see the gross and net values per disenchant. Profit deducts the
+  acquisition cost once. The modified Forever Disenchant Buddy tooltip
+  shows base and Salvager gross values plus net for the selected mode.
+  It shares the cut and bonus settings when Salvage Deals is loaded.
+  Its material prices and drop table remain independent. If a complete
+  Salvage Deals buy row has a different net value, both values appear.
+* **GOLD/H** estimates gold per hour of active work. Click the heading to
+  sort, or use `/sd sort gph`. Hover a row for the seconds per cycle. A dash
+  means cost or payout is incomplete. The rate uses the same net profit as
+  the row, with the auction cut already applied to disenchant proceeds.
+  Divide profit in copper by 10,000 and multiply by `3600 / seconds`.
+  One cycle starts with either a purchase (2 seconds) or a craft including
+  input handling (70 crafts per hour, about 51.43 seconds). Add 3 seconds
+  per item disenchanted. Vendor flips skip this step. These times are
+  adjustable assumptions. Use `/sd time` to inspect them and `/sd time 2 5 3`
+  to set 2 seconds per buy, 5 per craft and 3 per disenchant.
+  The rate assumes the same price for each cycle. Supply, travel, posting,
+  sale delays and unsold materials can reduce actual earnings.
 * **Price ceiling** rounds the net value down to whole copper. The craft
   ceiling covers materials for one craft, including every item it produces.
   The buy ceiling applies to one finished item. A browse summary only gives
@@ -221,8 +311,8 @@ the age of the oldest price behind a row is always shown.
   the `Buy` side possible at all, and a `Buy` row is not a recipe row: *Recipes
   I know* and *Released only* do not hide it, because flipping an item does not
   need the recipe that makes it.
-* **Sorting** — click any column header. Profit is the default; margin answers
-  "what is the best use of 100g".
+* **Sorting** — click a sortable column heading to rank by that metric.
+  Click again to reverse the order. Discovery starts with the highest GOLD/H.
 * **Arcane Salvager** — a tick box under the filters, on by default. On a
   **green** item the salvager's buff gives the material that dropped a second
   roll: +1 dust or essence at a chance (50% by default, a community estimate).
@@ -233,27 +323,22 @@ the age of the oldest price behind a row is always shown.
   (buff included or not). Untick it to rank greens without the buff;
   `/sd salvager bonus <pct>` changes the chance once better testing pins it
   down, and `/sd salvager on|off` does the same from chat.
+* **Personal drops** stay saved. For items with a variable drop table, the
+  addon waits for 100 matching casts of that item before using a personal
+  average. This is a noise guard. Even 100 casts average only five hits of
+  a 5% drop. For green gear the addon records the Salvager checkbox at cast
+  start and keeps the two settings separate. The checkbox represents your
+  assumption about the buff. Earlier untagged casts remain in your history
+  and count toward neither setting. Measured averages include the actual
+  drops and receive no further bonus.
 * **Detail panel** — click a row: every material with its own price, the exact
   disenchant table with chances, the vendor floor, the sample count when the
   value is measured, and buttons that search the item or all of its materials in
   Auctionator (or the auction house search box). The panel grows with the
   recipe: a craft with eight materials shows eight rows, never a "(+4 more)".
-* **Buy from the panel (buy rows)** — with a `Buy` row selected, the detail
-  panel's leftmost button reads `Buy x12` (as many as are listed under the stop
-  price, at least one, capped at 40). It is the same two-click purchase the
-  material rows use: the first click prices the item at the auction house and
-  the button turns into `Confirm buy x12`, the second click buys inside that
-  click. Red while looking, green once it went through, `Retry` when the
-  auction house said no, `Open search` when only multi-item lots are listed.
-* **Click a material to buy it** — the first click prices that material (a
-  commodity quote, or the cheapest single-item auction), the second click buys
-  it, still inside the click because this client only allows a bid from a real
-  click. The row is red while it is being priced or waiting for that second
-  click, green once it went through, amber when the auction house said no
-  (clicking again retries). A lot of several items is left to the auction
-  house's own Buy tab: this client reports a search row's buyout as the price of
-  one item, so the lot price cannot be read and a guess would either underbid
-  silently or overpay by the stack.
+* **Buy from the panel** offers the qualifying quantity and never forces a
+  minimum order of one. Individual auctions are checked again by listing
+  ID and price. Unverifiable lots open the game's own search for review.
 * **Search** — matches the item, the profession, the category and the reagents,
   so "jade" finds everything that uses Jade.
 * **Shift-click** a row with the chat box open to insert an item link;
@@ -291,16 +376,21 @@ auction house frame.
 | Command | Effect |
 |---|---|
 | `/sd` | show or hide the window |
+| `/sd top` | open Discover G/H with both routes and no saved display filters |
 | `/sd scan` | price missing/stale materials (auction house open) |
 | `/sd scan all` | price everything again (browse sweep) |
 | `/sd scan full` | run an exact search for each item in the current price list |
 | `/sd fast on\|off` | use the browse sweep for full scans (default on) |
 | `/sd stop` | stop a running scan |
-| `/sd view salvage\|vendor` | disenchant ranking or craft-to-vendor ranking |
-| `/sd sort profit\|margin\|value\|cost\|floor\|itemlevel\|name\|kind` | change the ranking |
+| `/sd view discover\|salvage\|vendor` | discovery, filtered disenchant ranking or vendor ranking |
+| `/sd sort profit\|margin\|best\|gph\|value\|cost\|floor\|itemlevel\|name\|kind` | change the ranking |
+| `/sd time [buy craft disenchant]` | show or set seconds per action |
 | `/sd buys on\|off` | rank buying the item outright beside making it (default on) |
 | `/sd why <item>` | why a row is (not) in the list, with its cost, break-even and the filter that hid it |
-| `/sd margin 10` | minimum margin on material cost (0 shows everything) |
+| `/sd margin 10` | require 10% ROI on material cost |
+| `/sd risk 10` | allow a 10% profit drop, subject to any tighter CraftPlan limit |
+| `/sd risk inherit` | follow the CraftPlan profit-drop limit |
+| `/sd batch 131` | preview 131 crafts for the selected recipe |
 | `/sd cut 5` | auction house cut used in the estimate |
 | `/sd epics one\|classic` | epic iLvl 61+ disenchant count (one crystal here) |
 | `/sd rares one\|classic` | rare iLvl 56-65 (one shard here, no crystal roll) |
@@ -369,4 +459,6 @@ python tests/run_tests.py
 ```
 
 Requires `lupa` (`pip install lupa`). The suite loads a mock Forever client,
-then every file in the `.toc` in order, then the assertions in `tests/test_suite.lua`.
+then every file in the `.toc` in order. It runs the main suite, the batch and
+purchase checks in `tests/protection.lua`, and the Runed Mithril Hammer and
+Dazzling Mithril Rapier replay in `tests/flips.lua`.

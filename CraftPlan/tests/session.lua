@@ -42,7 +42,9 @@ function ns.Bill:Build(recipeID, crafts)
     }
 end
 
-ns.Profit = { Analyze = function() return analysis end }
+assert(loadfile("Profit.lua"))("CraftPlan", ns)
+local realProfit = ns.Profit
+ns.Profit = { Analyze = function() return analysis end, BestReturn = ns.Profit.BestReturn }
 
 ns.Price = {}
 function ns.Price:CostFor(itemID, quantity)
@@ -311,6 +313,7 @@ function tests.unrelated_purchases_cannot_buy_the_plan()
 end
 
 function tests.partial_batch_replacement_cost_uses_the_first_units()
+    ns.Profit.Materials, ns.Profit.GetCut = realProfit.Materials, realProfit.GetCut
     ns.Profit.EntryValue = function(_, entry, n)
         return {total=math.min(n, 10) + 5 * math.max(0, n - 10)}
     end
@@ -318,6 +321,7 @@ function tests.partial_batch_replacement_cost_uses_the_first_units()
     bill.entries = {{itemID=101, quantity=45}}
     analysis.fullCost = 185
     local projection = assert(S:Projection(bill, 9))
+    ns.Profit.Materials, ns.Profit.GetCut = nil, nil
     ns.Profit.EntryValue = nil
     eq(projection.materials, 9)
 end
@@ -338,7 +342,7 @@ function tests.the_tooltip_explains_the_return()
     local lines = table.concat(S:TooltipLines(assert(S:Current())), "\n")
     assert(lines:find("Spent this visit: 4s 0c", 1, true), lines)
     assert(lines:find("before the 5% cut", 1, true), lines)
-    assert(lines:find("Cash profit: +6s 0c", 1, true), lines)
+    assert(lines:find("Net profit: +6s 0c", 1, true), lines)
     assert(lines:find("Materials already in your bags"), lines)
 end
 

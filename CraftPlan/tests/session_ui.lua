@@ -20,6 +20,8 @@ local function newWidget(kind)
 end
 
 function methods:SetSize(width, height) self.width, self.height = width, height end
+function methods:SetPoint(...) self.anchor = { ... } end
+function methods:ClearAllPoints() self.anchor = nil end
 function methods:SetWidth(width) self.width = width end
 function methods:SetHeight(height) self.height = height end
 function methods:GetWidth() return self.width end
@@ -62,6 +64,7 @@ GameTooltip = {
 local settings = {}
 local ns = {}
 function ns:DB() return settings end
+function ns:Money(value) return tostring(value) .. "c" end
 function ns:SetQuantity() end
 function ns:ItemIcon() return 12345 end
 function ns:ItemName(id) return "item " .. tostring(id) end
@@ -103,6 +106,8 @@ ns.Session = {
         return ns.Session.Money(amount)
     end,
     ClockText = function() return "19:42" end,
+    Cost = function(_, entry) return entry.spend or entry.spent end,
+    CostText = function(self, entry) return self:SpentText(entry) end,
     WhenText = function() return "Tue 19:42" end,
     Current = function() return current end,
     Active = function() return current ~= nil end,
@@ -149,6 +154,17 @@ local function rowTexts()
 end
 
 local tests = {}
+
+function tests.history_restores_saved_position_on_first_open()
+    settings.sessionPoint = { x = 974, y = 410 }
+    UI:Toggle("history")
+    local anchor = rawget(CraftPlanSessionFrame, "anchor")
+    UI:Close()
+    settings.sessionPoint = nil
+    check(anchor and anchor[1] == "TOPLEFT" and anchor[2] == UIParent
+        and anchor[3] == "BOTTOMLEFT" and anchor[4] == 974 and anchor[5] == 410,
+        "a saved position must anchor the new session frame after reload")
+end
 
 function tests.history_empty_state()
     settings.sessionTab = "history"
@@ -327,6 +343,7 @@ function tests.history_shows_the_share_of_the_plan()
 end
 
 local order = {
+    "history_restores_saved_position_on_first_open",
     "history_empty_state",
     "history_lists_visits_newest_first",
     "history_row_explains_itself",

@@ -7,9 +7,9 @@ Guide settled on after comparing Auctionator's measured rows, Disenchant
 Buddy's Classic rows and the published Warcraft Wiki tables; the notes record
 where those sources disagree.
 
-A real disenchant the addon watches always wins over the table, because this
-server's custom items do not have to follow the Classic matrix.  Every result
-carries the source it came from, so the UI can say "table" or "measured (12)".
+Known variable drops use their table while observations accumulate. Custom
+items with no table can use observations immediately. Each estimate records
+its source so the list and the purchase check use the same yields.
 ---------------------------------------------------------------------------]]--
 
 local ADDON, ns = ...
@@ -394,6 +394,14 @@ local function Aggregate(bracket)
     return order
 end
 
+-- A practical noise guard, not a confidence bound. A 5% outcome has only
+-- five expected hits even after 100 casts. Never pool green casts across
+-- Salvager settings or guess which setting old untagged casts used.
+local MIN_VARIABLE_CASTS = 100
+local function SalvagerMode()
+    return ns:Settings().salvager ~= false and "salvager" or "plain"
+end
+
 --- Expected materials for one disenchant of `itemID`, or nil plus a reason.
 function Disenchant:Estimate(itemID)
     itemID = tonumber(itemID)
@@ -414,8 +422,7 @@ function Disenchant:Estimate(itemID)
     -- A bracket with one outcome at 100% is deterministic: the item always
     -- returns exactly that quantity.  A measured average that disagrees with it
     -- is a counting error (batched loot, a missed cast), never a discovery, so
-    -- the table wins there.  Anything with a real spread (dust 2-5, shard 3%,
-    -- custom items with no table) still uses what was measured.
+    -- the table wins there.
     local deterministic
     if bracket and #bracket.rows == 1 then
         local row = bracket.rows[1]
@@ -424,10 +431,20 @@ function Disenchant:Estimate(itemID)
         end
     end
 
-    local measuredRejected = false
-
-    -- Measured casts beat every table, except a deterministic one they contradict.
+    local measuredRejected, sampleNote = false, nil
     local measured = ns:Measured()[itemID]
+    if measured and bracket and not deterministic then
+        local total = measured.casts or 0
+        if quality == QUALITY_UNCOMMON then
+            measured = measured.byMode and measured.byMode[SalvagerMode()]
+        end
+        local matching = measured and measured.casts or 0
+        if matching < MIN_VARIABLE_CASTS then
+            sampleNote = ("%d saved casts. %d/%d match current settings."):format(
+                total, matching, MIN_VARIABLE_CASTS)
+            measured = nil
+        end
+    end
     if measured and (measured.casts or 0) > 0 and measured.mats then
         local rows, totalMats = {}, 0
         for matID, amount in pairs(measured.mats) do
@@ -461,8 +478,11 @@ function Disenchant:Estimate(itemID)
                 source = "measured",
                 status = STATUS.MEASURED,
                 samples = measured.casts,
-                note = ("measured from %d disenchant%s of this item"):format(
-                    measured.casts, measured.casts == 1 and "" or "s"),
+                note = quality == QUALITY_UNCOMMON and bracket
+                    and ("Recorded with Salvager setting %s."):format(
+                        SalvagerMode() == "salvager" and "on" or "off")
+                    or ("measured from %d disenchant%s of this item"):format(
+                        measured.casts, measured.casts == 1 and "" or "s"),
                 perCastTotal = totalMats,
             }
         end
@@ -492,6 +512,7 @@ function Disenchant:Estimate(itemID)
         source = "table",
         status = bracket.status or STATUS.CORROBORATED,
         samples = 0,
+        sampleNote = sampleNote,
         note = measuredRejected
             and ("measured results contradicted this item's fixed outcome and were ignored")
             or bracket.note,
@@ -600,7 +621,7 @@ function Learn:OnCastStart(spellID)
     if not self:Enabled() then return end
     local name = SpellName(spellID)
     if name ~= "Disenchant" then return end
-    pendingCast = { at = GetTime(), counts = CountDisenchantables() }
+    pendingCast = { at = GetTime(), counts = CountDisenchantables(), mode = SalvagerMode() }
 end
 
 --- Parse "You receive loot: … [Large Radiant Shard]|h|r x2."
@@ -637,6 +658,14 @@ local function ParseLoot(text)
     return clean
 end
 
+local function AddCast(entry, results)
+    entry.casts = (entry.casts or 0) + 1
+    entry.mats = entry.mats or {}
+    for _, result in ipairs(results) do
+        entry.mats[result.itemID] = (entry.mats[result.itemID] or 0) + (result.qty or 1)
+    end
+end
+
 function Learn:OnLoot(text)
     if not self:Enabled() then return end
     if not pendingCast then return end
@@ -671,10 +700,13 @@ function Learn:OnLoot(text)
         entry = { casts = 0, mats = {} }
         measured[source] = entry
     end
-    entry.casts = (entry.casts or 0) + 1
-    entry.mats = entry.mats or {}
-    for _, result in ipairs(results) do
-        entry.mats[result.itemID] = (entry.mats[result.itemID] or 0) + (result.qty or 1)
+    AddCast(entry, results)
+    local item = ns:Item(source)
+    if item and item.quality == QUALITY_UNCOMMON then
+        local mode = pendingCast.mode
+        entry.byMode = entry.byMode or {}
+        entry.byMode[mode] = entry.byMode[mode] or {}
+        AddCast(entry.byMode[mode], results)
     end
 
     pendingCast = nil

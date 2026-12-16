@@ -19,10 +19,8 @@ prices with and marked as an estimate.
 
 What it **returns** is a projection, not a promise: the crafted item (or the
 materials it disenchants into) at the current posting price, after the auction
-house cut, for the plan on screen.  Only cash is counted as spent - materials
-that were already in the bags were paid for on an earlier visit - so the cash
-figure here and the economic profit in the Profit window are different questions
-and both are shown.
+house cut, for the plan on screen. Keep auction spend separate from total
+craft cost so the vendor allowance can be reconciled with a later purchase.
 
 A filed session keeps the numbers it had when it closed.  Today's prices cannot
 retroactively change what last Tuesday's visit cost, which is the whole point of
@@ -149,7 +147,7 @@ end
 --- Books one purchase against the visit in progress.
 -- @param copper     the exact total paid, when the caller knows it
 -- @param estimated  true when `copper` came from the price book, not a quote
-function Session:Record(itemID, quantity, copper, estimated)
+function Session:Record(itemID, quantity, copper, estimated, planned)
     itemID, quantity = tonumber(itemID), tonumber(quantity)
     if not itemID or not quantity or quantity <= 0 then return end
 
@@ -168,6 +166,7 @@ function Session:Record(itemID, quantity, copper, estimated)
         itemID = itemID,
         quantity = quantity,
         copper = paid,
+        planned = planned,
         at = time(),
         estimate = (paid and estimated) and true or nil,
     }
@@ -195,7 +194,109 @@ function Session:Record(itemID, quantity, copper, estimated)
         end
     end
 
+    if paid and recipeID then self:AddStock(recipeID, itemID, quantity, paid, estimated) end
     return paid
+end
+
+-- Keep the cost of the active plan's purchases separate from its AH history.
+-- A new purchase of the same material updates the weighted cost, not the
+-- already-filed visit. A shrinking inventory can only reduce this pool.
+function Session:AddStock(recipeID, itemID, quantity, copper, estimated)
+    local store = self:Store()
+    if not store.stock or store.stock.recipeID ~= recipeID then
+        store.stock = { recipeID = recipeID, lots = {} }
+    end
+    local lots = store.stock.lots
+    local lot = lots[itemID] or { quantity = 0, copper = 0 }
+    lot.quantity, lot.copper = lot.quantity + quantity, lot.copper + copper
+    lot.estimated = lot.estimated or estimated
+    lots[itemID] = lot
+end
+
+function Session:Basis(bill)
+    local stock = self:Store().stock
+    if not stock or stock.recipeID ~= bill.recipeID then return nil end
+    return stock.lots
+end
+
+-- Retire spent units on bag changes. Avoid mutating stock while pricing
+-- simulated batch sizes or while mail is being reconciled.
+function Session:ReconcileStock()
+    local stock = self:Store().stock
+    if not stock or stock.recipeID ~= ns:SelectedRecipeID() then return end
+    local bill = ns.Bill:Build(stock.recipeID, 1, true)
+    if not bill then return end
+    for _, entry in ipairs(bill.entries) do
+        local lot = stock.lots[entry.itemID]
+        local held = entry.effective
+        if lot and held and held < lot.quantity and #(entry.itemIDs or {}) <= 1 then
+            if held <= 0 then stock.lots[entry.itemID] = nil
+            else
+                lot.copper, lot.quantity = lot.copper * held / lot.quantity, held
+            end
+        end
+    end
+end
+
+-- Only the inputs consumed by this batch are expenses. The AH receipt stays
+-- intact even if it bought excess stock. Unreceipted inputs (including thread)
+-- use the same quantity-aware books as the Profit panel.
+function Session:BatchCost(bill, crafts, purchases)
+    if not (crafts and crafts > 0 and bill and bill.entries and #bill.entries > 0
+        and ns.Profit.Materials) then return end
+    local pool = ns.Profit:ReceiptPool(purchases)
+    local costs = ns.Profit:Materials(bill, pool, crafts)
+    local vendors = {}
+    for _, line in ipairs(costs.inputs) do
+        if line.vendor then
+            local qty = line.need - (line.lot and line.lot.quantity or 0)
+            if qty > 0 then
+                vendors[#vendors + 1] = { itemID = line.itemID, quantity = qty,
+                    copper = line.total - (line.lot and line.lot.quantity * line.lot.unit or 0) }
+            end
+        end
+    end
+    return {
+        total = costs.fullCostComplete and math.floor(costs.fullCost + 0.5) or nil,
+        vendor = costs.vendorCost, supplies = vendors,
+        otherEstimate = costs.receiptEstimate or costs.receiptCost + costs.vendorCost < costs.fullCost - 1e-6,
+        estimated = costs.receiptEstimate or costs.receiptCost < costs.fullCost - 1e-6,
+    }
+end
+
+-- A vendor confirmation can arrive after the AH has closed. Replace the
+-- allowance only for the outstanding units of that visit, never add it twice.
+function Session:VendorPurchase(itemID, quantity, copper)
+    local recipeID = ns:SelectedRecipeID()
+    if not recipeID then return end
+    self:AddStock(recipeID, itemID, quantity, copper)
+    local history = self:History()
+    local entry = history[#history]
+    local stock = self:Store().stock
+    if not entry or entry.recipeID ~= recipeID or not entry.cost or not entry.cost.total
+        or stock.visit ~= entry.endedAt or self:Active() then return end
+    for _, line in ipairs(entry.cost.supplies) do
+        if line.itemID == itemID then
+            local take = math.min(quantity, line.quantity - (line.bought or 0))
+            local delta = take * (copper / quantity - line.copper / line.quantity)
+            line.bought = (line.bought or 0) + take
+            line.paid = (line.paid or 0) + take * copper / quantity
+            entry.cost.total = entry.cost.total + delta
+            entry.cost.vendor = entry.cost.vendor + delta
+            entry.cost.estimated = entry.cost.otherEstimate
+            for _, supply in ipairs(entry.cost.supplies) do
+                if (supply.bought or 0) < supply.quantity then entry.cost.estimated = true end
+            end
+            break
+        end
+    end
+end
+
+function Session:Cost(entry)
+    if (entry.unpriced or 0) > 0 then return nil end
+    if entry.cost then return entry.cost.total end
+    if entry.endedAt and not entry.accountingVersion then return nil end
+    return entry.spent or entry.spend
 end
 
 --------------------------------------------------------------------------------
@@ -263,7 +364,7 @@ end
 --- Best cash-in for a bill: the crafted item or its disenchant materials, at
 --- the current posting price, after the cut.
 -- `crafts` is the part of the plan this visit bought; nil means the whole plan.
-function Session:Projection(bill, crafts)
+function Session:Projection(bill, crafts, batchCost)
     if type(bill) ~= "table" or not bill.outputItemID then return nil end
     if not (ns.Profit and ns.Profit.Analyze) then return nil end
 
@@ -280,13 +381,7 @@ function Session:Projection(bill, crafts)
     -- because it is answering "what is the profit".  What a sale *pays* does not
     -- need the material side, so the route is picked here from revenue alone.
     local sellNet, deNet = analysis.sellNet, analysis.deNet
-    local usableDE = analysis.canDisenchant and deNet or nil
-    local route, receive, gross
-    if sellNet and (not usableDE or sellNet >= usableDE) then
-        route, receive, gross = "sell", sellNet, analysis.sellGross
-    elseif usableDE then
-        route, receive, gross = "disenchant", deNet, analysis.deGross
-    end
+    local route, receive, gross = ns.Profit:BestReturn(analysis)
     if not receive then return nil end
 
     local uncertain = analysis.stale and true or false
@@ -296,23 +391,18 @@ function Session:Projection(bill, crafts)
             and (source ~= "measured" or (analysis.disenchant.samples or 0) < 10)) then
             uncertain = true
         end
-        -- A material with no price is not counted at all, so the total is a
-        -- lower bound rather than a number to trust.
-        if (analysis.deMissing or 0) > 0 then uncertain = true end
     end
 
-    -- Revenue scales linearly, but the replacement cost of a small batch
-    -- uses the cheaper front of each book, not the full plan's average.
+    -- Only output revenue scales linearly. Use the same receipt calculation
+    -- for the history tooltip, ledger totals and current visit.
     local scale = crafts / planCrafts
     local materials, materialsKnown = analysis.fullCost, analysis.fullCostComplete
-    if scale ~= 1 then
-        receive, gross = receive * scale, gross and gross * scale
-        materials, materialsKnown = 0, not bill.reagentsPending and #(bill.entries or {}) > 0
-        for _, entry in ipairs(bill.entries or {}) do
-            local quote = entry.itemID and ns.Profit.EntryValue
-                and ns.Profit:EntryValue(entry, math.floor(entry.quantity * scale + 0.5), true)
-            if quote then materials = materials + quote.total else materialsKnown = false end
-        end
+    receive, gross = receive * scale, gross and gross * scale
+    if batchCost then
+        materials, materialsKnown = batchCost.total, batchCost.total ~= nil
+    elseif scale ~= 1 and ns.Profit.Materials then
+        local subset = ns.Profit:Materials(bill, nil, crafts)
+        materials, materialsKnown = subset.fullCost, subset.fullCostComplete
     end
 
     return {
@@ -355,7 +445,9 @@ function Session:View(open)
     -- nil is the full-plan default for Projection, not evidence that a visit
     -- bought the whole plan. Never project unrelated purchases.
     if bill and bill.entries and #bill.entries > 0 and not batch then batch = 0 end
-    local projection = matches and bill and not bill.reagentsPending and self:Projection(bill, batch) or nil
+    local cost = matches and self:BatchCost(bill, batch, open.purchases) or nil
+    local projection = matches and bill and not bill.reagentsPending and self:Projection(bill, batch, cost) or nil
+    local total = self:Cost({ spent = spent, cost = cost, unpriced = open.unpriced })
 
     return {
         open = open,
@@ -368,10 +460,10 @@ function Session:View(open)
         recipes = open.recipes or {},
         purchases = open.purchases or {},
         spent = spent,
+        cost = cost,
         unpriced = open.unpriced or 0,
         receive = projection and projection.receive or nil,
-        profit = (open.unpriced or 0) == 0 and (projection and projection.receive)
-            and (projection.receive - spent) or nil,
+        profit = total and projection and (projection.receive - total) or nil,
         startedAt = started,
         duration = math.max(0, time() - started),
         count = #(open.purchases or {}),
@@ -418,6 +510,7 @@ function Session:Close(reason, quiet)
                 itemID = line.itemID,
                 quantity = line.quantity,
                 copper = line.copper,
+                planned = line.planned,
                 at = line.at,
                 estimate = line.estimate,
             }
@@ -441,6 +534,8 @@ function Session:Close(reason, quiet)
         startedAt = open.startedAt,
         endedAt = time(),
         spend = view.spent,
+        cost = view.cost,
+        accountingVersion = 2,
         unpriced = view.unpriced,
         recipeID = open.recipeID,
         name = samePlan and view.bill.name
@@ -464,6 +559,9 @@ function Session:Close(reason, quiet)
 
     local history = store.history
     history[#history + 1] = record
+    if store.stock and store.stock.recipeID == record.recipeID then
+        store.stock.visit = record.endedAt
+    end
     self:Prune()
 
     if not quiet then self:Announce(record) end
@@ -486,11 +584,13 @@ function Session:Announce(record)
     if record.receive then
         parts[#parts + 1] = ("returns %s%s"):format(
             record.uncertain and "~" or "", Money(record.receive))
-        if (record.unpriced or 0) > 0 then
-            parts[#parts + 1] = "cash profit unknown"
+        local cost = self:Cost(record)
+        if not cost then
+            parts[#parts + 1] = "profit unknown"
         else
-            local profit = record.receive - (tonumber(record.spend) or 0)
-            parts[#parts + 1] = ("cash %s%s"):format(
+            local profit = record.receive - cost
+            if record.cost then parts[#parts + 1] = "craft cost " .. Money(cost) end
+            parts[#parts + 1] = ("profit %s%s"):format(
                 profit >= 0 and "+" or "-", Money(math.abs(profit)))
         end
     else
@@ -539,12 +639,13 @@ function Session:HistoryTotals()
     local history = self:Store().history
     local totals = { count = #history, spend = 0, receive = 0, priced = 0, profit = 0 }
     for _, entry in ipairs(history) do
-        totals.spend = totals.spend + math.max(0, math.floor(tonumber(entry.spend) or 0))
-        if entry.receive and (entry.unpriced or 0) == 0 then
+        local cost = self:Cost(entry)
+        totals.spend = totals.spend + (cost or 0)
+        if entry.receive and cost then
             totals.priced = totals.priced + 1
             totals.receive = totals.receive + (tonumber(entry.receive) or 0)
             totals.profit = totals.profit + (tonumber(entry.receive) or 0)
-                - (tonumber(entry.spend) or 0)
+                - cost
         end
     end
     return totals
@@ -572,6 +673,12 @@ function Session:SpentText(view)
     local amount = tonumber(view.spent) or tonumber(view.spend) or 0
     if amount <= 0 and (view.unpriced or 0) > 0 then return "?" end
     return Money(amount)
+end
+
+function Session:CostText(view)
+    local cost = self:Cost(view)
+    if not cost then return "?" end
+    return (view.cost and view.cost.estimated and "~" or "") .. Money(cost)
 end
 
 function Session:TooltipLines(view)
@@ -618,11 +725,14 @@ function Session:TooltipLines(view)
         projection.route == "disenchant" and "disenchant materials" or "items made",
         Money(projection.gross or projection.receive),
         (projection.cut or 0) * 100)
+    if view.cost and view.cost.total then
+        lines[#lines + 1] = "Craft cost " .. Money(view.cost.total) .. " (vendor " .. Money(view.cost.vendor) .. ")"
+    end
     if view.profit then
-        lines[#lines + 1] = ("Cash profit: %s%s"):format(
+        lines[#lines + 1] = ("Net profit: %s%s"):format(
             view.profit >= 0 and "+" or "-", Money(math.abs(view.profit)))
     end
-    if projection.materialsKnown then
+    if projection.materialsKnown and not view.cost then
         lines[#lines + 1] = ("Materials for %d: %s at today's prices"):format(
             projection.crafts or 0, Money(projection.materials))
         lines[#lines + 1] = "Materials already in your bags were paid for before this visit."
@@ -646,6 +756,26 @@ function Session:Restore()
         self:Close("reload", true)
     end
     self:Prune()
+    -- Recover the most recent legacy visit only when the character still
+    -- has its matching recipe. Never rewrite the original AH payment or EV.
+    local last = store.history[#store.history]
+    local schematic = ns:CharState().schematic
+    if last and not last.accountingVersion and schematic and last.recipeID == schematic.recipeID
+        and last.outputItemID == schematic.outputItemID and (last.more or 0) == 0
+        and (last.crafts or 0) > 0 then
+        local bill = ns.Bill:Build(last.recipeID, last.crafts)
+        if bill and not bill.reagentsPending then
+            last.cost = self:BatchCost(bill, last.crafts, last.purchases)
+            if last.cost then
+                last.cost.estimated = true
+                last.accountingVersion = 2
+                if not store.stock then
+                    store.stock = { recipeID = last.recipeID, visit = last.endedAt,
+                        lots = ns.Profit:ReceiptPool(last.purchases) }
+                end
+            end
+        end
+    end
 end
 
 local frame = CreateFrame("Frame")

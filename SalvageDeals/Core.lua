@@ -10,7 +10,7 @@ local ADDON, ns = ...
 ns = ns or {}
 
 ns.name = ADDON
-ns.version = "1.7.0"
+ns.version = "1.9.1"
 ns.prefix = "|cffd8b25cSalvage Deals|r"
 
 -- Auction house cut on a sale.  Deposits are ignored everywhere: they are
@@ -24,12 +24,13 @@ local DEFAULTS = {
         profession = "",      -- "" = every profession
         quality = 0,          -- 0 = every quality
         sort = "profit",
-        -- "salvage" ranks disenchant profit, "vendor" ranks vendor profit.
+        -- "discover" and "salvage" share DE payouts. Discovery ignores display filters.
         view = "salvage",
         desc = true,
         onlyProfitable = true,
         -- Only show crafts whose return on the material cost is at least this.
         minMargin = 0.10,
+        profitRisk = "inherit",  -- CraftPlan's profit retention limit, or 10% standalone
         knownOnly = false,
         -- Only rank recipes that exist in this client build.  Season of
         -- Discovery leftovers and recipes a patch removed are still in the
@@ -42,6 +43,11 @@ local DEFAULTS = {
         maxCost = 0,          -- copper, 0 = no cap
         -- Rank "buy it and break it down" beside "make it and break it down".
         showBuys = true,
+        -- Active time assumptions in seconds. Craft time includes gathering
+        -- inputs, DE time applies separately to each item made or purchased.
+        buySeconds = 2,
+        craftSeconds = 3600 / 70,
+        deSeconds = 3,
         autoScan = true,
         -- Price the book with one browse sweep of the auction house instead of
         -- one throttled search per material.  /sd scan full forces the exact
@@ -448,6 +454,12 @@ end
 --------------------------------------------------------------------------------
 
 local itemCache = {}
+-- When the client did not have an item, asking it to load one costs a server
+-- query whose answer arrives as GET_ITEM_INFO_RECEIVED - which asks for another
+-- ranking pass, which asks about every uncached item again.  Keep the dates so
+-- one pass over the catalogue cannot turn into a query/reply/pass loop.
+local loadRequestedAt = {}
+local LOAD_REQUEST_COOLDOWN = 60
 
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
@@ -529,8 +541,13 @@ function ns:Item(itemID)
 
     -- The item is not in the client yet: ask for it once and retry later.
     if not record.loaded then
-        if C_ItemAPI and type(C_ItemAPI.RequestLoadItemDataByID) == "function" then
-            ns.Safe(C_ItemAPI.RequestLoadItemDataByID, itemID)
+        local now = (type(GetTime) == "function" and GetTime()) or 0
+        local asked = loadRequestedAt[itemID]
+        if not asked or (now - asked) > LOAD_REQUEST_COOLDOWN then
+            loadRequestedAt[itemID] = now
+            if C_ItemAPI and type(C_ItemAPI.RequestLoadItemDataByID) == "function" then
+                ns.Safe(C_ItemAPI.RequestLoadItemDataByID, itemID)
+            end
         end
         -- Cache the catalogue answer anyway; GET_ITEM_INFO_RECEIVED clears it.
         if record.bundled then
@@ -565,7 +582,10 @@ end
 
 function ns:InvalidateItem(itemID)
     if itemID then
-        itemCache[tonumber(itemID)] = nil
+        itemID = tonumber(itemID)
+        itemCache[itemID] = nil
+        -- The client has just answered about it, so a later miss may ask again.
+        loadRequestedAt[itemID] = nil
     else
         itemCache = {}
     end
@@ -619,18 +639,67 @@ end
 --------------------------------------------------------------------------------
 
 local rebuildQueued = false
+local lastRebuildAt = 0              -- GetTime() when the last pass started
+
+-- A pass costs hundreds of milliseconds spread over many frames, and a dungeon
+-- streams item data in (loot, gear, the item cache filling up), each event
+-- asking for another pass.  Without a floor between them the addon would spend
+-- whole fights rebuilding; with it, prices that arrive in a burst are ranked
+-- once, a moment later.  An open window is the player waiting for the answer,
+-- so it gets a shorter floor; combat gets a longer one.
+local REBUILD_GAP = 0.5
+local REBUILD_GAP_OPEN = 0.15
+local REBUILD_GAP_COMBAT = 2.0
+
+local function Now()
+    local clock = _G.GetTime
+    if type(clock) ~= "function" then return 0 end
+    local ok, value = pcall(clock)
+    return (ok and type(value) == "number") and value or 0
+end
+
+local function InCombat()
+    local api = _G.InCombatLockdown
+    if type(api) ~= "function" then return false end
+    local ok, value = pcall(api)
+    return ok and value == true
+end
+
+local function WindowShown()
+    local ui = ns.UI
+    local frame = ui and ui.frame
+    if not frame or type(frame.IsShown) ~= "function" then return false end
+    local ok, shown = pcall(frame.IsShown, frame)
+    return ok and shown == true
+end
+
+local function RebuildGap()
+    if InCombat() then return REBUILD_GAP_COMBAT end
+    if WindowShown() then return REBUILD_GAP_OPEN end
+    return REBUILD_GAP
+end
 
 function ns:QueueRebuild(delay)
     if rebuildQueued then return end
     rebuildQueued = true
+
+    local now = Now()
+    local wait = delay or 0.1
+    local earliest = lastRebuildAt + RebuildGap() - now
+    if earliest > wait then wait = earliest end
+
     local function run()
         rebuildQueued = false
-        if self.Model and self.Model.Rebuild then
+        lastRebuildAt = Now()
+        if not (self.Model and self.Model.Rebuild) then return end
+        if self.Model.RebuildAsync then
+            self.Model:RebuildAsync()
+        else
             self.Model:Rebuild()
         end
     end
     if C_Timer and C_Timer.After then
-        C_Timer.After(delay or 0.1, run)
+        C_Timer.After(wait, run)
     else
         run()
     end
@@ -652,6 +721,12 @@ local function OnLogin()
         ns:Print("different realm or faction - the old price book was dropped.")
     end
     database.meta.market = market
+    -- Lead with the unfiltered ranking once. Keep the player's normal
+    -- filters and remember their tab choice on subsequent logins.
+    if not database.meta.discoveryIntro then
+        if database.settings.view == "salvage" then database.settings.view = "discover" end
+        database.meta.discoveryIntro = true
+    end
     if ns.Prices then ns.Prices:Prune() end
     if ns.Catalog then ns.Catalog:Load() end
     if ns.UI then ns.UI:OnLogin() end
@@ -684,7 +759,12 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         local itemID = tonumber(arg1)
         if itemID then
             ns:InvalidateItem(itemID)
-            if ns.Model then ns.Model:Dirty() end
+            -- The client caches items all the time in a dungeon (group gear,
+            -- loot, quest rewards).  Only the ones a row reads can change the
+            -- ranking, so only those are worth another pass.
+            if ns.Model and (not ns.Catalog or ns.Catalog:UsesItem(itemID)) then
+                ns.Model:Dirty()
+            end
         end
         return
     end

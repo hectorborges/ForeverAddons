@@ -101,6 +101,14 @@ local tests = {}
 function tests.a_quoted_buy_opens_the_visit_with_the_exact_total()
     fire("AUCTION_HOUSE_SHOW")
     check(ns.Session:Current() == nil, "an empty visit is not a session yet")
+    eq(ns:DB().profitRisk,10)
+    eq(ns:DB().minROI,0)
+    SlashCmdList.CRAFTPLAN("roi 8.5")
+    SlashCmdList.CRAFTPLAN("risk 2")
+    eq(ns:DB().minROI,8.5)
+    eq(ns:DB().profitRisk,2)
+    SlashCmdList.CRAFTPLAN("roi 0")
+    SlashCmdList.CRAFTPLAN("risk 10")
 
     assert(ns.Auction:Confirm({ itemID = leather, quantity = 200, totalPrice = 200000 }))
     local current = assert(ns.Session:Current())
@@ -160,12 +168,18 @@ function tests.closing_files_the_visit_and_says_so_once()
     check(line, "the visit is reported in chat")
     assert(line:find("spent 36g 0s", 1, true), line)
     assert(line:find("returns 171g 0s", 1, true), line)
-    assert(line:find("cash +135g 0s", 1, true), line)
+    assert(line:find("profit +135g 0s", 1, true), line)
 end
 
 function tests.the_next_visit_is_a_new_session()
     fire("AUCTION_HOUSE_SHOW")
     seedBook(leather, leatherCopper, 4000)
+    -- The previous 45 crafts were collected and consumed between visits.
+    -- A new order while they are still in the mail must be rejected.
+    check(not ns.Auction:Confirm({ itemID = leather, quantity = 80, totalPrice = 80000 }),
+        "do not buy a second time for a covered plan")
+    ns:CharState().incoming = {}
+    fire("BAG_UPDATE_DELAYED")
     assert(ns.Auction:Confirm({ itemID = leather, quantity = 80, totalPrice = 80000 }))
     local current = assert(ns.Session:Current())
     eq(current.spent, 80000)
