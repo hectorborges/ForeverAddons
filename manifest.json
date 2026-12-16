@@ -308,6 +308,53 @@
       "version": "1.1.0"
     },
     {
+      "author": "hecto",
+      "fileCount": 6,
+      "files": [
+        {
+          "path": "Bindings.xml",
+          "sha256": "d15597b74c483857b907053515f889fe3480116cfa7401800964ec5ef4d262b4",
+          "size": 127
+        },
+        {
+          "path": "Book.lua",
+          "sha256": "4f4995cecafb7759896501fe56b3c88b58ef636cde78d90cfc9235127667b834",
+          "size": 4660
+        },
+        {
+          "path": "Buyer.lua",
+          "sha256": "7557c8704ceb22e9b45365cf7e272a6959147c1e59950af4882a0f2d873bab3c",
+          "size": 20865
+        },
+        {
+          "path": "Panel.lua",
+          "sha256": "01f045d76e76100ac82c1da5f8fb6deba6c2f4626d9010414a1767a60bf52dac",
+          "size": 15357
+        },
+        {
+          "path": "QuickBuy.toc",
+          "sha256": "fd324290c15cdd64ed5ad025a238520c2a8268025e7258c082993f6775a294e4",
+          "size": 340
+        },
+        {
+          "path": "README.md",
+          "sha256": "7cd301e4163acec2d861588180043142fbce49889ef31deb21a80f22366f71e1",
+          "size": 3402
+        }
+      ],
+      "folder": "QuickBuy",
+      "gameType": "forever",
+      "hash": "7b6125648598ece3bfb533778ab4c956ccbe591f6c4c35494b567e756de0a06f",
+      "icon": "Interface\\Icons\\INV_Misc_Coin_01",
+      "id": "QuickBuy",
+      "interface": 16001,
+      "notes": "Find one item or all matching variants, set an optional max each, then click or scroll to buy. Type /qb.",
+      "savedVariables": "",
+      "size": 44751,
+      "title": "QuickBuy",
+      "version": "1.2.0"
+    },
+    {
       "author": "Assistant",
       "fileCount": 3,
       "files": [
@@ -510,7 +557,7 @@
     }
   ],
   "branch": "main",
-  "generated": "2026-12-16T02:55:44Z",
+  "generated": "2026-12-16T02:58:40Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",

@@ -1,0 +1,12 @@
+## Interface: 16001
+## AllowLoadGameType: forever
+## Title: QuickBuy
+## Notes: Find one item or all matching variants, set an optional max each, then click or scroll to buy. Type /qb.
+## Author: hecto
+## Version: 1.2.0
+## SavedVariablesPerCharacter: QuickBuyDB
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+
+Book.lua
+Buyer.lua
+Panel.lua

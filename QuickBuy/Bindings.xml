@@ -1,0 +1,4 @@
+<Bindings>
+    <Binding name="CLICK QuickBuyAction:LeftButton" header="QUICKBUY" category="ADDONS">
+    </Binding>
+</Bindings>
