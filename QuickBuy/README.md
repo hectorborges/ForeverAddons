@@ -1,4 +1,4 @@
-# QuickBuy 1.2 for WoW Forever
+# QuickBuy 1.5 for WoW Forever
 
 Open the auction house and type `/qb` to toggle QuickBuy.
 
@@ -31,7 +31,21 @@ The submitted count tracks buy requests. Check your mail for actual wins.
 2. Leave **Max each** empty for no price limit, or enter a price such as `2g 50s` or `2.50`. A bare number is gold. Click **Find**.
 3. Click or scroll over **Buy** for one equipment auction per input. Stop when you have enough. There is no target count or spending total.
 
-You can change the max at any time. Click a displayed price to set it as your max or click **X** next to the price field to clear it. A malformed price blocks buying. QuickBuy remembers the last item and optional price. The old order counter and spending balance are ignored.
+You can change the max at any time. Click a displayed price to set it as your max or click **X** next to the price field to clear it. The **10s** and **5s** buttons under **Value minus** set **Max each** to the Salvage Deals disenchant value (after its AH cut, 5% by default) minus 10 silver or 5 silver. If Salvage Deals has no complete value for the item, the buttons leave the max alone and say why. A malformed price blocks buying. QuickBuy remembers the last item and optional price. The old order counter and spending balance are ignored.
+
+## More Info side panel
+
+Click **More Info** next to **Value minus** to open the side panel. Click it again, or close QuickBuy, to hide it. It follows the item QuickBuy would buy next (or the exact item searched for) and shows:
+
+- your gold on hand and the current **Max each**;
+- how many you can buy with your gold within the max, and what that max buy costs;
+- the expected profit of buying as many as that gold and max allow;
+- the current price, Salvage Deals disenchant value after its AH cut, profit per buy, profit margin and profit per hour;
+- **Estimated Profits** at the bottom: a running total and **N bought** count for buys QuickBuy submitted in the current search.
+
+The running total adds each submitted buy at the price actually paid, then values it with the current Salvage Deals disenchant value. Refreshing the same search keeps the total; searching different text starts a fresh one. It uses `~` when a bought item has a partial value, and shows `-` with a note if a bought item has no disenchant value. The count follows QuickBuy's submitted-buy convention: check mail for actual wins.
+
+The value uses Salvage Deals' current material prices and cut setting. `~` marks a browse estimate or a partial disenchant value with missing material prices. The note at the bottom calls out stale listings, missing values and other reasons a line is blank. Gold per hour uses Salvage Deals' buy and disenchant time settings. The **Value minus** buttons and the Salvage Deals lines need Salvage Deals; the gold, price and buying counts still work without it.
 
 ## Shortcuts
 
@@ -48,4 +62,4 @@ Commodities require a server quote and a separate confirmation. Click to quote o
 
 QuickBuy checks current gold for each purchase, skips submitted auction IDs, own listings, bids and multi-unit equipment stacks, and uses the rows returned by the auction house. Results expire after 25 seconds. Choose Find to refresh a single item. In Find all, the next click or scroll on an expired match refreshes it without submitting a purchase. Server throttling and competing buyers can cause requests to fail.
 
-QuickBuy runs independently of CraftPlan and Salvage Deals. It does not apply their profit rules.
+QuickBuy's buying rules are independent of CraftPlan and Salvage Deals. Only the optional More Info panel and the Value minus buttons read Salvage Deals' disenchant value and time settings.

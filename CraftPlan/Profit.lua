@@ -201,7 +201,7 @@ function Profit:Materials(bill, receipts, crafts, quote)
                 end
                 if lot and lot.estimated then result.receiptEstimate = true end
                 result.fullCost = result.fullCost + full.total
-                if full.partial then result.materialPartial = true end
+                if full.partial then result.materialPartial, line.partial = true, true end
                 if full.estimated then result.vendorEstimate = true end
                 if full.age and (not oldest or full.age > oldest) then oldest = full.age end
             else
@@ -745,12 +745,13 @@ function Profit:PendingOrder(bill)
     return order
 end
 
-function Profit:CheckOrder(itemID, quantity, quote)
-    if not self:GuardEnabled() then return true end
+function Profit:CheckOrder(itemID, quantity, quote, manual)
+    manual = manual or (quote and quote.manual)
+    if not manual and not self:GuardEnabled() then return true end
     local db = ns:DB()
     local bill = ns.Bill:Build(ns:SelectedRecipeID(), ns:Quantity())
     if not bill or bill.reagentsPending then return false, "Select a complete recipe." end
-    local scan = self:Analyze(bill)
+    local scan = manual and self:Materials(bill) or self:Analyze(bill)
     local input
     for _, line in ipairs(scan.inputs) do
         if line.itemID == itemID then input = line break end
@@ -761,12 +762,62 @@ function Profit:CheckOrder(itemID, quantity, quote)
         or (quote and quote.shortfall and quote.shortfall ~= input.missing) then
         return false, "The shortfall changed. Request a fresh quote."
     end
+    -- Right-click requests just one live quote. Keep the shortfall and spending limits.
+    if manual then
+        local ref = quote and quote.reference
+        if ref and (ref.recipeID ~= bill.recipeID or ref.crafts ~= bill.crafts or ref.itemID ~= itemID
+            or ref.quantity ~= quantity or ref.scan ~= ns.Price.scanID) then
+            return false, "Plan changed. Request a new manual quote."
+        end
+        ref = ref or {recipeID=bill.recipeID, crafts=bill.crafts, itemID=itemID,
+            quantity=quantity, scan=ns.Price.scanID}
+        if quote then
+            local total = tonumber(quote.totalPrice)
+            if not total or total <= 0 then return false, "No valid checkout price." end
+            if total > (self:PlayerGold() or math.huge) then return false, "Not enough gold." end
+            local per, cap = tonumber(db.ceilingCopper) or 0, tonumber(db.ceilingTotalCopper) or 0
+            if db.ceilingOn and (cap > 0 or per > 0) then
+                local checkout = total
+                for _, other in ipairs(scan.inputs) do
+                    if other ~= input and other.missing > 0 then
+                        local value = self:EntryValue(other.entry, other.missing, true)
+                        if not value or value.partial or (value.age or 0) > (ns.Price.FRESH_FOR or 600) then
+                            return false, "Cannot verify ceiling. Price " .. ns:ItemName(other.itemID) .. " first."
+                        end
+                        checkout = checkout + value.cost
+                    end
+                end
+                if (cap > 0 and checkout > cap) or (per > 0 and checkout > per * bill.crafts) then
+                    return false, "Checkout exceeds your ceiling."
+                end
+            end
+        end
+        return true, nil, ref, input.planned, input.missing
+    end
     if scan.receiptEstimate then
         return false, "An earlier purchase has no confirmed price. Its cost is an estimate."
     end
-    if ns.Price.scanning or scan.stale or not scan.bestRoute or not input.planned
-        or scan.cashPartial or scan.materialPartial then
-        return false, "Need fresh, complete prices. Scan prices again."
+    if ns.Price.scanning then return false, "Scan in progress. Wait for Prices to finish." end
+    for _, line in ipairs(scan.inputs) do
+        if not line.total or (line.missing > 0 and not line.planned) then
+            return false, "No price for " .. ns:ItemName(line.itemID) .. ". Right-click for manual quote."
+        end
+        if line.partial then
+            return false, "Too few " .. ns:ItemName(line.itemID) .. " listed for full plan. Reduce crafts."
+        end
+    end
+    if scan.cashPartial then return false, "Too few reagents listed. Reduce crafts." end
+    if scan.stale then return false, "Prices expired. Click Prices for fresh listings." end
+    if not scan.bestRoute then
+        if not bill.outputItemID then return false, "No sellable output. Right-click for manual quote." end
+        if scan.currencyCost then return false, "Currency costs cannot be valued." end
+        if not scan.canDisenchant and scan.deNet then return false, "No sale price and no Enchanting." end
+        for _, row in ipairs(scan.deRows or {}) do
+            if not row.unit and row.quantity > 0 then
+                return false, "No sale price or DE price for " .. ns:ItemName(row.itemID) .. "."
+            end
+        end
+        return false, "No sale or DE value. Right-click for manual quote."
     end
     local baseline = self:Reference(scan)
     local plan, adjustment = scan
@@ -825,11 +876,14 @@ function Profit:CheckOrder(itemID, quantity, quote)
     return true, nil, baseline, planned, input.missing
 end
 
-function Profit:AllowOrder(itemID, quantity, quote)
-    local ok, reason, reference, planned, shortfall = self:CheckOrder(itemID, quantity, quote)
+function Profit:AllowOrder(itemID, quantity, quote, manual)
+    local ok, reason, reference, planned, shortfall = self:CheckOrder(itemID, quantity, quote, manual)
     if not ok then
         ns:Print("Purchase stopped. " .. reason)
-        if ns.Auction then ns.Auction:SetActivity("error", itemID, reason) end
+        if ns.Auction then
+            ns.Auction:SetActivity("error", itemID, reason)
+            if ns.Auction.activity and ns.Price.scanning then ns.Auction.activity.scanBlocked = true end
+        end
     end
     if quote and planned then quote.planned = quote.planned or planned end
     return ok, reference, planned, shortfall

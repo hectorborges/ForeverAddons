@@ -270,6 +270,9 @@ function Price:Stop(reason)
     self.waiting = nil
     self.scanning = false
     self.queue = {}
+    if reason == "done" and ns.Auction and ns.Auction.activity and ns.Auction.activity.scanBlocked then
+        ns.Auction:ClearActivity()
+    end
     if reason == "done" and ns.Profit and ns.Profit.RememberScan then
         ns.Profit:RememberScan()
     end
@@ -303,6 +306,14 @@ function Price:Scan(itemIDs, saleIDs)
     end
     if #queue == 0 then return end
 
+    -- A new scan replaces any prior offer and its status message.
+    local auction = ns.Auction
+    if auction then
+        auction.quote = nil
+        if not auction.pending and not auction.search and auction.ClearActivity then
+            auction:ClearActivity()
+        end
+    end
     self.queue = queue
     self.scanID = (self.scanID or 0) + 1
     self.lastScanAt = GetTime()
@@ -318,7 +329,7 @@ end
 --- loop cannot turn into a search loop.
 function Price:EnsureFor(itemIDs, saleIDs)
     if not (ns.Auction and ns.Auction:IsOpen()) then return end
-    if self.ticker then return end
+    if self.ticker or ns.Auction.pending or (ns.Auction.PendingQuote and ns.Auction:PendingQuote()) then return end
     if (GetTime() - (self.lastScanAt or 0)) < SCAN_COOLDOWN then return end
     if self:NeedsScan(itemIDs, saleIDs) then
         self:Scan(itemIDs, saleIDs)
@@ -350,7 +361,7 @@ function Price:Tick()
 
     -- A search the player started by clicking a reagent takes priority, and a
     -- price quote in flight must not be interleaved with scans.
-    if ns.Auction.search or ns.Auction.pending then return end
+    if ns.Auction.search or ns.Auction.pending or (ns.Auction.PendingQuote and ns.Auction:PendingQuote()) then return end
     if ns.Auction:Throttled() then return end
 
     local itemID = table.remove(self.queue, 1)
@@ -365,14 +376,20 @@ function Price:Tick()
 end
 
 --- Search event: fold the listings for the item being scanned into its book.
-function Price:OnSearchResults(eventItemID)
+function Price:OnSearchResults(eventItemID, event)
     local itemID = self.waiting
     if not itemID then return end
 
     local id = type(eventItemID) == "table" and eventItemID.itemID or eventItemID
     if id and tonumber(id) and tonumber(id) ~= itemID then return end
 
-    local commodity = ns.Auction:Describe(itemID)
+    -- The event knows the result type even when item info is uncached.
+    local commodity
+    if event then
+        commodity = event:match("^COMMODITY_") ~= nil
+    else
+        commodity = ns.Auction:Describe(itemID)
+    end
     local levels = {}
     local truncated = false
 

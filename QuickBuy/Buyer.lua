@@ -78,6 +78,7 @@ function Q:search(all)
         local query,choices=self.choiceQuery,self.choices
         self:clear()
         if id or #raw<2 then return self:message("Find all needs a name, such as Diamond-Tip.") end
+        if self.infoSearch then self:infoSearch("all:"..raw:lower()) end
         if query and query.name==raw and GetTime()-query.at<10 and query.unknown==0 then
             return self:startMatches(raw,choices)
         end
@@ -88,6 +89,7 @@ function Q:search(all)
     if not k and id and id>0 then k=Q.key(safe(ah().MakeItemKey,id) or id) end
     if not k and #raw<2 then return self:message("Enter an item name, ID or item link.") end
     self:clear()
+    if self.infoSearch then self:infoSearch("one:"..raw:lower()) end
     self:send({key=k,name=raw,started=GetTime()})
 end
 function Q:send(r)
@@ -451,6 +453,7 @@ function Q:buyItem(row)
     self.sending=nil
     if not ok then return self:message(why) end
     self.db.used[row.ref]=time()
+    if self.recordPurchase then self:recordPurchase(b.key.itemID,1,row.unit) end
     if g and self.group==g then
         g.sent=g.sent+1
         return self:orderMatches()
@@ -505,6 +508,7 @@ function Q:commodity(row)
     self.internal=nil
     self.quote=nil;self.book=nil
     if not ok then return self:message(why) end
+    if self.recordPurchase then self:recordPurchase(q.id,q.qty,q.total or q.unit*q.qty) end
     self:message("Purchase submitted. Verify delivery in the mail.")
 end
 function Q:press(wheel)

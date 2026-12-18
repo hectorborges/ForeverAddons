@@ -42,4 +42,26 @@ assert(not ns.Price:Listing({quantity=3, buyoutAmount=50, containsAccountItem=tr
 saved[77] = { levels={{55,1,55},{3,20,60}}, at=time(), unitBuyouts=true }
 ns.Price:Restore()
 assert(ns.Price:UnitPrice(77)==3 and ns.Price:CostFor(77,2)==60)
+-- A cold key lookup reports the wrong type. The actual event is authoritative.
+C_AuctionHouse.GetNumCommoditySearchResults=function() return 1 end
+C_AuctionHouse.GetCommoditySearchResultInfo=function() return {unitPrice=91,quantity=40} end
+ns.Price.waiting=78
+ns.Price:OnSearchResults(78,"COMMODITY_SEARCH_RESULTS_UPDATED")
+assert(ns.Price.books[78].commodity and ns.Price:CostFor(78,3)==273)
+ns.Auction.Describe=function() return true,{itemID=77} end
+ns.Price.waiting=77
+ns.Price:OnSearchResults({itemID=77},"ITEM_SEARCH_RESULTS_UPDATED")
+assert(not ns.Price.books[77].commodity and ns.Price:UnitPrice(77)==55)
+-- An old rejection should disappear as soon as the new scan starts.
+ns.Auction.activity={kind="error"}
+function ns.Auction:ClearActivity() self.activity=nil end
+function ns.Auction:IsOpen() return true end
+function ns.Auction:Throttled() return false end
+C_AuctionHouse.SendSearchQuery=function() end
+ns.Price:Scan({77})
+assert(not ns.Auction.activity and ns.Price.waiting==77)
+ns.Auction.activity={kind="error",scanBlocked=true}
+ns.Price:OnSearchResults({itemID=77},"ITEM_SEARCH_RESULTS_UPDATED")
+ns.Price:Tick()
+assert(not ns.Auction.activity and not ns.Price.scanning)
 print("auction book checks passed")

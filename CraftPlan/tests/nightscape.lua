@@ -70,6 +70,16 @@ listing(11178,12000)
 listing(8193,9196)
 now = now + 147
 ns.Price:Stop("done")
+-- A live commodity event can precede usable key metadata. Normal guarded
+-- buying should still request the correct quote and never auto-confirm.
+local describe, isOpen = A.Describe, A.IsOpen
+function A:Describe() return false, {itemID=4304} end
+function A:IsOpen() return true end
+assert(A:Click(4304,1834,false) and orders==1 and confirmations==0)
+A:OnPriceUpdated(573,1050805)
+assert(A:PendingQuote() and not A.quote.manual)
+A:Clear()
+A.Describe,A.IsOpen,orders=describe,isOpen,0
 local scan = P:Analyze(bill())
 assert(scan.bestRoute == "disenchant")
 close(ns.Market:Depth(levels),37283)
@@ -229,4 +239,37 @@ A:OnPurchaseSucceeded(4304,14)
 local linked=assert(S:Current())
 assert(linked.count==1 and linked.spent==1403 and linked.purchases[1].planned==1400)
 assert(not linked.purchases[1].estimate and not A.confirming)
-print("Nightscape Pants replay, acquisition costs and price guards passed")
+-- No priced output, as with a direct enchant. A manual request must never
+-- turn into a persistent bypass or spend on the first click.
+state,held,count={}, {},1
+local build = ns.Bill.Build
+function ns.Bill:Build(...)
+    local b = build(self,...)
+    b.outputItemID=nil
+    return b
+end
+listing(4304,100)
+assert(not A:RequestQuote(4304,14) and ns.message:find("No sellable output"))
+ns.Price.books[4304]=nil
+assert(not A:RequestQuote(4304,14) and ns.message:find("No price for 4304"))
+local function manual()
+    assert(A:RequestQuote(4304,14,true),ns.message)
+    A:OnPriceUpdated(100,1400)
+end
+db.ceilingOn,db.ceilingTotalCopper=true,1399
+manual()
+assert(not A:PendingQuote() and ns.message:find("ceiling"))
+db.ceilingOn=false
+manual()
+assert(A:PendingQuote().manual and confirmations==1)
+count=2
+assert(not A:Confirm() and confirmations==1)
+count=1
+manual()
+wallet=1399
+assert(not A:Confirm() and confirmations==1)
+wallet=1300000
+manual()
+assert(A:Confirm() and confirmations==2)
+assert(not A:RequestQuote(4304,14))
+print("Nightscape Pants replay, manual checkout and price guards passed")

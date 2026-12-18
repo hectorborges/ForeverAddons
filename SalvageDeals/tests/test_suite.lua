@@ -1549,6 +1549,25 @@ do
 end
 
 --------------------------------------------------------------------------------
+-- 13. Companion API: per-item disenchant value uses the same price book and cut
+--------------------------------------------------------------------------------
+
+do
+    local book = ns:DB().prices
+    local saved = book[11178]
+    ns.Prices:Set(11178, { low = 2000, levels = { { price = 2000, qty = 10 } }, at = time() })
+    local api = _G.SalvageDealsAPI
+    ok(api and type(api.DisenchantValue) == "function", "the API exposes an item disenchant value")
+    local value, estimate, why = api.DisenchantValue(10504, 0.05)
+    ok(estimate and estimate.itemID == 10504 and not why, "the estimate is returned for a disenchantable item")
+    ok(value and near(value.net, 1900), "the value applies the requested AH cut", value and value.net)
+    ok(value and value.complete, "a priced material makes the value complete")
+    local missing = api.DisenchantValue(999999, 0.05)
+    ok(missing == nil, "an unknown item returns no value")
+    book[11178] = saved
+end
+
+--------------------------------------------------------------------------------
 -- Report
 --------------------------------------------------------------------------------
 

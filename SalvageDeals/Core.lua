@@ -10,7 +10,7 @@ local ADDON, ns = ...
 ns = ns or {}
 
 ns.name = ADDON
-ns.version = "1.9.1"
+ns.version = "1.9.2"
 ns.prefix = "|cffd8b25cSalvage Deals|r"
 
 -- Auction house cut on a sale.  Deposits are ignored everywhere: they are

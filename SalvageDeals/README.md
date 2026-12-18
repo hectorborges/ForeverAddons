@@ -284,7 +284,7 @@ verified price tiers proportionally. The batch cost uses the quoted total.
   It shares the cut and bonus settings when Salvage Deals is loaded.
   Its material prices and drop table remain independent. If a complete
   Salvage Deals buy row has a different net value, both values appear.
-* **GOLD/H** estimates gold per hour of active work. Click the heading to
+* **GOLD/H** estimates net profit per hour of active work. Click the heading to
   sort, or use `/sd sort gph`. Hover a row for the seconds per cycle. A dash
   means cost or payout is incomplete. The rate uses the same net profit as
   the row, with the auction cut already applied to disenchant proceeds.
@@ -448,6 +448,10 @@ missed patch is corrected in game as soon as you look at that profession.
 
 The generator needs only the Python standard library, and the two source
 snapshots are cached in `.build/` so re-runs do not re-download.
+
+## Companion API
+
+`_G.SalvageDealsAPI` exposes the price book, model and settings for other addons. `DisenchantValue(itemID, cut)` returns the current disenchant value (net of the requested cut), the disenchant estimate, and a reason when no estimate exists. QuickBuy uses it for its More Info panel and its max-from-value buttons, so those numbers match this window.
 
 ## Tests
 

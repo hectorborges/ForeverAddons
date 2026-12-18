@@ -601,6 +601,13 @@ Commodities are bought in two clicks, because this client requires it:
    price. The bar pulses while the quote is live, and the quote expires after
    ~45 seconds.
 
+Right-click a missing reagent or **Buy next** to request one manual quote.
+This skips the ROI and profit-drop checks for that offer only. It works even
+when the recipe has no sellable output. Review the live quantity and total,
+then left-click **Manual buy** to confirm. Spending ceilings still apply.
+When a ceiling is set, the other missing materials must be priced to verify it.
+For non-commodity items the auction house opens the listings.
+
 `Buy next missing` walks the short reagents; when a price is already quoted it
 becomes `Confirm buy`.
 

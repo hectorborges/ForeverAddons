@@ -420,7 +420,7 @@ end
 -- Commodities: quote, then confirm
 --------------------------------------------------------------------------------
 
-function Auction:RequestQuote(itemID, quantity)
+function Auction:RequestQuote(itemID, quantity, manual)
     if not (C_AuctionHouse and C_AuctionHouse.StartCommoditiesPurchase) then
         return self:Search(itemID)
     end
@@ -435,7 +435,7 @@ function Auction:RequestQuote(itemID, quantity)
     local reference, planned, shortfall
     if ns.Profit then
         local allowed
-        allowed, reference, planned, shortfall = ns.Profit:AllowOrder(itemID, quantity)
+        allowed, reference, planned, shortfall = ns.Profit:AllowOrder(itemID, quantity, nil, manual)
         if not allowed then return false end
     end
     -- Remembered so a purchase event with no arguments can still be attributed.
@@ -453,14 +453,15 @@ function Auction:RequestQuote(itemID, quantity)
     end
 
     self.pending = { itemID = itemID, quantity = quantity, at = GetTime(),
-        reference = reference, planned = planned, shortfall = shortfall }
+        manual = manual, reference = reference, planned = planned, shortfall = shortfall }
     self:SetActivity("checking", itemID,
         ("Checking the price of %d x %s"):format(quantity, ns:ItemName(itemID)))
 
     if C_Timer and C_Timer.After then
+        local request = self.pending
         C_Timer.After(QUOTE_REQUEST_TIMEOUT, function()
             local waiting = self.pending
-            if waiting and waiting.itemID == itemID and waiting.quantity == quantity then
+            if waiting and waiting == request then
                 self.pending = nil
                 self:SetActivity("error", itemID, "No price came back - try again")
             end
@@ -536,9 +537,8 @@ function Auction:OnPriceUpdated(unitPrice, totalPrice)
         self.quote = nil
         return
     end
-    self.quote = pending
-
     if pending.totalPrice > 0 then
+        self.quote = pending
         self:SetActivity("quoted", pending.itemID,
             ("%d x %s for %s - press Buy"):format(
                 pending.quantity, ns:ItemName(pending.itemID), ns:Money(pending.totalPrice)))
@@ -569,7 +569,7 @@ end
 --------------------------------------------------------------------------------
 
 --- What a reagent row does. Must be called from a click/keypress.
-function Auction:Click(itemID, quantity, searchOnly)
+function Auction:Click(itemID, quantity, searchOnly, manual)
     if not itemID then return false end
     if not self:IsOpen() then
         self:SetActivity("error", itemID, "Open the auction house first")
@@ -581,13 +581,17 @@ function Auction:Click(itemID, quantity, searchOnly)
     -- A completed quote for this exact item and quantity is confirmed rather
     -- than re-quoted: asking twice would silently replace the shown price.
     local quote = self:PendingQuote()
-    if quote and quote.itemID == itemID and quote.quantity == quantity then
+    if not manual and quote and not quote.manual and quote.itemID == itemID and quote.quantity == quantity then
         return self:Confirm(quote)
     end
 
     local isCommodity, key = self:Describe(itemID)
+    -- A live commodity response is stronger evidence than a cold item key.
+    local price = ns.Price
+    local book = price and price.Known and price:Known(itemID)
+    if book and book.commodity and price:Fresh(itemID) then isCommodity = true end
     if searchOnly or isCommodity == false then
         return self:Search(itemID, key)
     end
-    return self:RequestQuote(itemID, quantity)
+    return self:RequestQuote(itemID, quantity, manual)
 end

@@ -910,7 +910,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED"
         or event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
         if ns.Auction then ns.Auction:OnSearchResults(arg1) end
-        if ns.Price then ns.Price:OnSearchResults(arg1) end
+        if ns.Price then ns.Price:OnSearchResults(arg1, event) end
         return
     end
 

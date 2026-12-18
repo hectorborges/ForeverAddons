@@ -4,10 +4,10 @@ _G["BINDING_NAME_CLICK QuickBuyAction:LeftButton"]="Buy next auction or request 
 local coins=Q.coins
 local F=CreateFrame("Frame","QuickBuyPanel",UIParent)
 Q.panel=F
-F:SetSize(384,369);F:SetFrameStrata("DIALOG");F:SetClampedToScreen(true)
+F:SetSize(384,393);F:SetFrameStrata("DIALOG");F:SetClampedToScreen(true)
 F:SetMovable(true);F:EnableMouse(true);F:RegisterForDrag("LeftButton")
 F:SetScript("OnDragStart",function(self) self:StartMoving() end)
-F:SetScript("OnDragStop",function(self) self:StopMovingOrSizing();Q.moved=true end)
+F:SetScript("OnDragStop",function(self) self:StopMovingOrSizing();Q.moved=true;if Q.refreshInfo then Q:refreshInfo() end end)
 F:Hide()
 local ink={.055,.064,.071}
 local line={.22,.245,.255}
@@ -79,7 +79,7 @@ local function drop()
         ClearCursor();if Q.open then Q:search() end
     end
 end
-rect(F,0,0,384,369,ink)
+rect(F,0,0,384,393,ink)
 rect(F,0,0,384,2,gold)
 rect(F,0,36,384,1,line)
 label(F,14,4,130,29,"QuickBuy",gold,"GameFontNormalLarge")
@@ -100,30 +100,40 @@ Q.clearMax=button(F,247,81,21,23,"X",function()
 end,"Clear your max. A blank field means no price limit.")
 Q.import=button(F,278,80,92,25,"Use AH item",function() Q:useAH() end,
     "Use the latest auction house item search.")
-local heading=label(F,15,114,257,20,"",gold,"GameFontNormalSmall")
-local pager=label(F,274,114,46,20,"",grey,"GameFontHighlightSmall","RIGHT")
+label(F,15,108,112,23,"Value minus",grey,"GameFontHighlightSmall")
+Q.max10=button(F,134,108,44,23,"10s",function()
+    Q:quickMax(1000)
+end,"Set Max each to the Salvage Deals disenchant value minus 10 silver.",{.08,.24,.20})
+Q.max5=button(F,182,108,44,23,"5s",function()
+    Q:quickMax(500)
+end,"Set Max each to the Salvage Deals disenchant value minus 5 silver.",{.08,.24,.20})
+Q.moreInfo=button(F,278,108,92,23,"More Info",function()
+    Q:toggleInfo()
+end,"Open or close the More Info side panel.",{.16,.19,.26})
+local heading=label(F,15,138,257,20,"",gold,"GameFontNormalSmall")
+local pager=label(F,274,138,46,20,"",grey,"GameFontHighlightSmall","RIGHT")
 local function page(n)
     if Q.choices then Q.page=math.max(1,math.min(math.ceil(#Q.choices/5),Q.page+n));Q:draw() end
 end
-local prev=button(F,324,114,21,19,"<",function() page(-1) end)
-local more=button(F,349,114,21,19,">",function() page(1) end)
+local prev=button(F,324,138,21,19,"<",function() page(-1) end)
+local more=button(F,349,138,21,19,">",function() page(1) end)
 Q.rows={}
 for i=1,5 do
-    local b=button(F,14,137+(i-1)*23,356,22,"",function() Q:pick(i) end,
+    local b=button(F,14,161+(i-1)*23,356,22,"",function() Q:pick(i) end,
         "Pick an exact item in Find mode. In Find all, click a row to set your max to its price. No purchase.",i%2==1 and {.103,.12,.13} or {.08,.094,.105})
     b.left=label(b,7,0,190,22,"",white,"GameFontHighlightSmall")
     b.mid=label(b,198,0,57,22,"",grey,"GameFontHighlightSmall","RIGHT")
     b.right=label(b,257,0,92,22,"",gold,"GameFontHighlightSmall","RIGHT")
     Q.rows[i]=b
 end
-local empty1=label(F,20,153,344,26,"",white,"GameFontHighlight","CENTER")
-local empty2=label(F,25,180,334,47,"",grey,"GameFontHighlightSmall","CENTER")
-local info=label(F,14,255,356,31,"",grey,"GameFontHighlightSmall","CENTER")
-Q.pad=button(F,14,288,356,45,"",function() Q:press(false) end,
+local empty1=label(F,20,177,344,26,"",white,"GameFontHighlight","CENTER")
+local empty2=label(F,25,204,334,47,"",grey,"GameFontHighlightSmall","CENTER")
+local info=label(F,14,279,356,31,"",grey,"GameFontHighlightSmall","CENTER")
+Q.pad=button(F,14,312,356,45,"",function() Q:press(false) end,
     "One click or wheel step buys one equipment auction. A blank max has no price limit. Commodities require a server quote and confirmation.",nil,"GameFontNormalLarge","QuickBuyAction")
 Q.pad:EnableMouseWheel(true)
 Q.pad:SetScript("OnMouseWheel",function(_,delta) if delta~=0 then Q:press(true) end end)
-local hint=label(F,15,336,354,27,"",grey,"GameFontHighlightSmall","CENTER")
+local hint=label(F,15,360,354,27,"",grey,"GameFontHighlightSmall","CENTER")
 local function drawMatches(g,row,why)
     local lead=g.list[1]
     local capped=lead and lead.price and Q.cap and lead.price>Q.cap
@@ -160,6 +170,7 @@ local function drawMatches(g,row,why)
     local limit=Q.invalidMax and "Invalid max" or Q.cap and ("Max "..coins(Q.cap)) or "No price limit"
     local action=g.missed>0 and ("%d unchecked. Retry Find all."):format(g.missed) or "Click or scroll to buy one at a time."
     hint:SetText(limit.."   /   "..action)
+    if Q.refreshInfo then Q:refreshInfo() end
 end
 function Q:draw()
     if not F:IsShown() then return end
@@ -204,6 +215,7 @@ function Q:draw()
     if ready then self.pad.bg:SetColorTexture(.06,.34,.246,1) else self.pad.bg:SetColorTexture(.14,.17,.18,1) end
     hint:SetText(b and b.commodity and "Shift-click to quote all affordable units at the lowest price." or
         "Click or scroll on Buy for one auction at a time.")
+    if self.refreshInfo then self:refreshInfo() end
 end
 local launcher=CreateFrame("Button","QuickBuyLauncher",UIParent,"UIPanelButtonTemplate")
 launcher:SetSize(104,24);launcher:SetText("QuickBuy");launcher:Hide()
@@ -219,7 +231,7 @@ local function toggle()
     if F:IsShown() then Q.db.visible=false;F:Hide() else Q.db.visible=true;show() end
 end
 launcher:SetScript("OnClick",toggle)
-F:SetScript("OnHide",function() Q:clear() end)
+F:SetScript("OnHide",function() Q:clear();if Q.hideInfo then Q:hideInfo() end end)
 table.insert(UISpecialFrames,"QuickBuyPanel")
 local function init()
     if Q.db then return end

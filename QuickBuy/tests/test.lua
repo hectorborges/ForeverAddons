@@ -10,6 +10,8 @@ QuickBuyDB={visible=true,order={name="Dazzling Mithril Rapier",key=ah.MakeItemKe
 fire("PLAYER_LOGIN");fire("AUCTION_HOUSE_SHOW")
 assert(Q.panel:IsShown() and not Q.qty and not Q.reset and not Q.maxButton)
 eq(Q.limit:GetText(),"");eq(#queries,0);eq(#bids,0)
+click(Q.max10);eq(Q.limit:GetText(),"");eq(Q.cap,nil)
+assert(Q.note and Q.note:find("Search an item first.",1,true),"quick max needs a selected item")
 for _,v in ipairs({{27500,10},{26500,20},{26400,7},{25099,3},{25098,1},{25050,1},
     {24998,24},{24898,6},{24897,27},{24896,3}}) do
     for i=1,v[2] do items[#items+1]=lot(#items+1,v[1]) end

@@ -158,7 +158,9 @@ local function CreateRow(index)
     row.need = Font(row, "GameFontNormalSmall", "RIGHT", -84, 8, 32, "RIGHT")
     row.have = Font(row, "GameFontHighlightSmall", "RIGHT", -9, 8, 74, "RIGHT")
 
-    row:SetScript("OnClick", function(self)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(self, button)
+        local manual = button == "RightButton"
         local entry = self.entry
         if not entry or not entry.itemID then
             ns:Print("That reagent cannot be bought.")
@@ -171,8 +173,8 @@ local function CreateRow(index)
         local quantity = (live.missing and live.missing > 0) and live.missing or live.quantity
         local shift = IsShiftKeyDown()
         -- A vendor standing open that sells this material is the closer shop.
-        if ns.Vendor and ns.Vendor:Click(entry.itemID, quantity, shift) then return end
-        ns.Auction:Click(entry.itemID, quantity, shift)
+        if ns.Vendor and ns.Vendor:Click(entry.itemID, quantity, shift, manual) then return end
+        ns.Auction:Click(entry.itemID, quantity, shift, manual)
     end)
 
     row:SetScript("OnEnter", function(self)
@@ -269,6 +271,7 @@ local function CreateRow(index)
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Click: buy the shortfall", 0.55, 0.9, 1)
             GameTooltip:AddLine("Click again on the Buy bar to confirm", 0.55, 0.9, 1)
+            GameTooltip:AddLine("Right-click: manual quote without profit checks", 1, 0.75, 0.3)
             GameTooltip:AddLine("Shift-click: only list the auctions", 0.55, 0.9, 1)
         end
         GameTooltip:Show()
@@ -666,7 +669,16 @@ function UI:Create()
     buyNextButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     buyNextButton:SetSize(100, 22)
     buyNextButton:Hide()
-    buyNextButton:SetScript("OnClick", function() UI:BuyNextMissing() end)
+    buyNextButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    buyNextButton:SetScript("OnClick", function(_, button) UI:BuyNextMissing(button == "RightButton") end)
+    buyNextButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Left-click to request or confirm a purchase.")
+        GameTooltip:AddLine("Right-click for one manual quote without ROI or profit checks.", 1, .75, .3)
+        GameTooltip:AddLine("Review the total and left-click to confirm. Spending ceilings still apply.")
+        GameTooltip:Show()
+    end)
+    buyNextButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     profitButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     profitButton:SetSize(50, 22)
@@ -902,7 +914,7 @@ function UI:Create()
         -- A finished message should not sit there for the rest of the session:
         -- after a while the line goes back to being an idle hint.
         local stale = activity and (GetTime() - (activity.at or 0)) > 25
-        if stale and not UI.staleShown then
+        if stale and not UI.staleShown and not (ns.Auction.quote and ns.Auction.quote.manual) then
             UI.staleShown = true
             statusText:SetText(ns.Auction:IsOpen() and "Ready - click a reagent"
                 or ((ns.Vendor and ns.Vendor:Available()) and "Vendor open - click a reagent to buy it here"
@@ -1377,10 +1389,15 @@ function UI:Refresh()
     panel:SetHeight(-ROW_TOP + math.max(rowsShown, 1) * ROW_HEIGHT + FOOTER + extra)
 
     -- Footer -----------------------------------------------------------------
+    local offer = vendorQuote or quote
+    if offer and offer.manual then
+        statusText:SetText("Manual quote - no profit check")
+        SetColor(statusText, COLOR_AMBER)
+    end
     buyNextButton:ClearAllPoints()
     buyNextButton:SetPoint("BOTTOMLEFT", 12, 12)
     if quote or vendorQuote then
-        buyNextButton:SetText("Confirm buy")
+        buyNextButton:SetText(offer.manual and "|cffffaa33Manual buy|r" or "Confirm buy")
         buyNextButton:Enable()
     elseif bill.missingCount > 0 then
         buyNextButton:SetText("Buy next")
@@ -1441,11 +1458,13 @@ function UI:FlashRow(itemID)
     end
 end
 
-function UI:BuyNextMissing()
+function UI:BuyNextMissing(manual)
     if not bill then return end
     local entries = bill.entries
     if #entries == 0 then return end
 
+    -- Right-click can only request a price, never spend gold.
+    if manual and ((ns.Vendor and ns.Vendor:Pending()) or ns.Auction:PendingQuote()) then return end
     -- A quoted price is waiting: this click is the confirmation.
     if ns.Vendor and ns.Vendor:Pending() then
         ns.Vendor:Confirm()
@@ -1472,10 +1491,14 @@ function UI:BuyNextMissing()
         return
     end
 
-    nextIndex = (firstMissing % #entries) + 1
     local entry = entries[firstMissing]
-    if ns.Vendor and ns.Vendor:Click(entry.itemID, entry.missing, false) then return end
-    ns.Auction:Click(entry.itemID, entry.missing, false)
+    if ns.Vendor and ns.Vendor:Click(entry.itemID, entry.missing, false, manual) then
+        if ns.Vendor:Pending() then nextIndex = (firstMissing % #entries) + 1 end
+        return
+    end
+    if ns.Auction:Click(entry.itemID, entry.missing, false, manual) then
+        nextIndex = (firstMissing % #entries) + 1
+    end
 end
 
 function UI:CopyList()

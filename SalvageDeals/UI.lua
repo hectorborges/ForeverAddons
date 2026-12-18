@@ -506,7 +506,7 @@ function UI:ShowRowTooltip(row)
 
     if entry.flags.summary then
         if entry.previewGph then
-            add(("~%.2fg/hour if every input costs its minimum."):format(entry.previewGph), C.amber)
+            add(("~%.2fg profit/hour if every input costs its minimum."):format(entry.previewGph), C.amber)
             add(("Optimistic cost %s, profit %s per craft."):format(
                 ns.MoneyExact(entry.cost), ns.MoneyExact(entry.profit)), C.textDim)
         end
@@ -518,7 +518,7 @@ function UI:ShowRowTooltip(row)
         add("One auction minimum. Click Verify to check supply.", C.amber)
     end
     if entry.gph then
-        add(("%.2fg/hour at %.2f sec per %s"):format(entry.gph, entry.seconds,
+        add(("%.2fg profit/hour at %.2f sec per %s"):format(entry.gph, entry.seconds,
             entry.kind == "buy" and "purchase" or "craft"), C.goldBright)
         add("Estimate at this price. Supply and sales can vary.", C.textFaint)
     end
@@ -819,7 +819,7 @@ local function CreateMainFrame()
     discover:SetScript("OnClick", function() UI:ChangeView("discover") end)
     discover:SetScript("OnEnter", function(self)
         UI:ShowTooltip(self, "Find disenchant deals", {
-            {text = "Rank purchases and crafts by estimated gold/hour."},
+            {text = "Rank purchases and crafts by estimated profit/hour."},
             {text = "Click again to clear search and show both routes."},
             {text = "Your saved filters stay in Filtered DE."},
             {text = "Purchase limits always apply.", color = C.gold},
@@ -1114,7 +1114,7 @@ local function CreateMainFrame()
                     })
                 elseif column.key == "gph" then
                     local s = ns:Settings()
-                    UI:ShowTooltip(headerButton, "Estimated gold per active hour", {
+                    UI:ShowTooltip(headerButton, "Estimated profit per active hour", {
                         {text = "Net profit × 3,600 / seconds per purchase or craft."},
                         {text = ("Buy %.2fs or craft %.2fs, including inputs."):format(
                             s.buySeconds, s.craftSeconds)},
@@ -2661,6 +2661,18 @@ end
 -- Public API for companion addons (Undercut Lab reads the price book through it)
 --------------------------------------------------------------------------------
 
+-- Value of one disenchant, priced from this addon's own material book and cut.
+-- QuickBuy's More Info panel and max-from-value buttons use this so the two
+-- addons agree; the estimate is returned as well for callers that need the
+-- breakdown or an unavailable reason.
+local function DisenchantValue(itemID, cut)
+    local estimate, reason = ns.Disenchant:Estimate(itemID)
+    if not estimate then return nil, nil, reason end
+    cut = tonumber(cut) or ns:Settings().cut or ns.DEFAULT_CUT
+    local value = ns.Disenchant:Value(estimate, function(id) return ns.Prices:Unit(id) end, cut)
+    return value, estimate
+end
+
 ns.API = {
     version = 1,
 
@@ -2683,6 +2695,8 @@ ns.API = {
     -- catalogue and valuation
     Catalog = ns.Catalog,
     Model = ns.Model,
+    Disenchant = ns.Disenchant,
+    DisenchantValue = function(itemID, cut) return DisenchantValue(itemID, cut) end,
     ReagentIDs = function() return ns.Catalog:ReagentIDs() end,
     Rows = function() return ns.Model.rows end,
     DeRows = function() return ns.Model:DeRows() end,

@@ -166,7 +166,7 @@ end
 --
 -- Returns false when this vendor does not sell the item, so the caller can fall
 -- through to the auction house.  `searchOnly` (shift-click) never buys.
-function Vendor:Click(itemID, units, searchOnly)
+function Vendor:Click(itemID, units, searchOnly, manual)
     if searchOnly then return false end
     if not self:Available() then return false end
 
@@ -180,6 +180,7 @@ function Vendor:Click(itemID, units, searchOnly)
     if count < stack then return false end
 
     self.pending = {
+        manual = manual,
         itemID = tonumber(itemID),
         index = index,
         units = count,

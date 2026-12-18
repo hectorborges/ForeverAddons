@@ -6,8 +6,8 @@
       "files": [
         {
           "path": "Auction.lua",
-          "sha256": "e7bf74ceca1f3b59f644250fe8902c3ba7904dd1f482aa6be5002ee16cd533c9",
-          "size": 23248
+          "sha256": "1993a8399d0f7ef1e699b5276e5a3cf34412a3535f8b91abb724034d53b1ffbb",
+          "size": 23588
         },
         {
           "path": "Bill.lua",
@@ -21,12 +21,12 @@
         },
         {
           "path": "Core.lua",
-          "sha256": "bc9dddd8caabb95bd595ca060cf5e298e9ec4dd21313e931c8249755366ed741",
-          "size": 56068
+          "sha256": "bcdef84323a6969ccee711ff3eddf1badb6a3acc3120a7ddfbe071d19790d41a",
+          "size": 56075
         },
         {
           "path": "CraftPlan.toc",
-          "sha256": "5501190d78a8a7cbec5848beaf7dfc0b5af22b9a4485763db24bb4dc0b47b9f2",
+          "sha256": "ddae7040f53dc4ba37cbadfb70c34b0fec04efed917d8dbd0a792cc7d81f780e",
           "size": 776
         },
         {
@@ -61,8 +61,8 @@
         },
         {
           "path": "Price.lua",
-          "sha256": "318f1eb95d08f8bca0f67a8866c97fef91af8acf8cf0e01e311779803f9796bc",
-          "size": 16662
+          "sha256": "aa4a8fbea23364a10f4b2a24df7137b88dc193358c9d500a64d110637ed082b0",
+          "size": 17422
         },
         {
           "path": "Proceeds.lua",
@@ -71,8 +71,8 @@
         },
         {
           "path": "Profit.lua",
-          "sha256": "a285c9515c5bdbc4729ced7ca9c4dc30181a184dda2f0c3f50aae6a86d703cea",
-          "size": 42403
+          "sha256": "f5fdd320f50a8c5e21d3e1bdf33d0adc751c2a6f2311af0aed0fe187414cf5f9",
+          "size": 45617
         },
         {
           "path": "ProfitUI.lua",
@@ -81,8 +81,8 @@
         },
         {
           "path": "README.md",
-          "sha256": "cbb0d714d72eff3fc8b11b28ea069da51b01946885388f2603289dbe4c4d41df",
-          "size": 47502
+          "sha256": "d6f1253acc69dd09d44936f3abc19c54a58cbe43a592378439f0232588d02ad4",
+          "size": 47947
         },
         {
           "path": "Salvage.lua",
@@ -111,26 +111,26 @@
         },
         {
           "path": "UI.lua",
-          "sha256": "9a1c43ceb0404eb5d9c81626c5b13fb018236d26fe93a6db2f8d475f5cc9b630",
-          "size": 62028
+          "sha256": "cb73359a45fec483e6babc5bba32da13a6c34a2c2964f0eeafb6eb506701918a",
+          "size": 63442
         },
         {
           "path": "Vendor.lua",
-          "sha256": "31da14c125ae821217ae77940fd915d862c802a3da11b493c1dca6896083aafc",
-          "size": 15384
+          "sha256": "30c448c2ccbba66c586c6d4346aa535f7460b6577652618670ed74f13e34a6f3",
+          "size": 15417
         }
       ],
       "folder": "CraftPlan",
       "gameType": "forever",
-      "hash": "f561f622ed2413fc9d0896637f4f23d1daf5ac147834ebb26c61b8a8cf77937b",
+      "hash": "6a72b87086d0c3c1870cea9902a56512282029eef07d63b410d61579ef75407c",
       "icon": "Interface\\Icons\\INV_Misc_Note_06",
       "id": "CraftPlan",
       "interface": 16001,
       "notes": "Multiply a recipe: see every reagent for N crafts, understand what drives the price, find the best time to buy, compare selling with disenchanting, find the best affordable craft count, and see what each auction house visit cost against what it returns. Type /cp.",
       "savedVariables": "CraftPlanDB",
-      "size": 816831,
+      "size": 823044,
       "title": "CraftPlan",
-      "version": "1.27.0"
+      "version": "1.27.1"
     },
     {
       "author": "BreakBB",
@@ -501,7 +501,7 @@
     },
     {
       "author": "hecto",
-      "fileCount": 6,
+      "fileCount": 7,
       "files": [
         {
           "path": "Bindings.xml",
@@ -515,36 +515,41 @@
         },
         {
           "path": "Buyer.lua",
-          "sha256": "7557c8704ceb22e9b45365cf7e272a6959147c1e59950af4882a0f2d873bab3c",
-          "size": 20865
+          "sha256": "bdc29ebe2af2aa1e0937b6718eb6b5b9c1794d0866b1b844024c5a3eaf49b038",
+          "size": 21180
+        },
+        {
+          "path": "Info.lua",
+          "sha256": "092e8675740b5eaf48296ba03e9d7b93e88f9ea328493c130e7ceb31feabb58b",
+          "size": 13882
         },
         {
           "path": "Panel.lua",
-          "sha256": "01f045d76e76100ac82c1da5f8fb6deba6c2f4626d9010414a1767a60bf52dac",
-          "size": 15357
+          "sha256": "747d7e82a9db8c97e634318353e8e9feb6709e9e01aa1abf044723c96eb34d6a",
+          "size": 16049
         },
         {
           "path": "QuickBuy.toc",
-          "sha256": "fd324290c15cdd64ed5ad025a238520c2a8268025e7258c082993f6775a294e4",
-          "size": 340
+          "sha256": "f304f1aac267395b9c43a53d8166aff8333e048a11530f6696c682a235308420",
+          "size": 379
         },
         {
           "path": "README.md",
-          "sha256": "7cd301e4163acec2d861588180043142fbce49889ef31deb21a80f22366f71e1",
-          "size": 3402
+          "sha256": "564e2178262a6deace4d7a3ec0947f8976353a3bad175e94c2a11381e00a9243",
+          "size": 5331
         }
       ],
       "folder": "QuickBuy",
       "gameType": "forever",
-      "hash": "7b6125648598ece3bfb533778ab4c956ccbe591f6c4c35494b567e756de0a06f",
+      "hash": "ad50076b80d155ede4c8dead17dc1ca38738a22f04ceb862f9f49cfc96ecc267",
       "icon": "Interface\\Icons\\INV_Misc_Coin_01",
       "id": "QuickBuy",
       "interface": 16001,
       "notes": "Find one item or all matching variants, set an optional max each, then click or scroll to buy. Type /qb.",
       "savedVariables": "",
-      "size": 44751,
+      "size": 61608,
       "title": "QuickBuy",
-      "version": "1.2.0"
+      "version": "1.5.0"
     },
     {
       "author": "Assistant",
@@ -594,7 +599,7 @@
         },
         {
           "path": "Core.lua",
-          "sha256": "c1863271312e4338c846a080de37b965c4b564a14b5deeb6ef46e1a670fc73b8",
+          "sha256": "edc14dd5848bbc834f83ab7f6fcec77e4039ce404da52aa86741f9c81d111a58",
           "size": 28447
         },
         {
@@ -634,8 +639,8 @@
         },
         {
           "path": "README.md",
-          "sha256": "3a141262ad3e994835b431d61b094d9c3bd4d1ec8ecba32597407cb16923f1f3",
-          "size": 29187
+          "sha256": "ad7b0a51eda92429de96e2037601e36a47a47cc5fd1f0d749dd617c9a249e5af",
+          "size": 29562
         },
         {
           "path": "SALVAGE_DEALS_TECHNICAL_REVIEW.md",
@@ -644,7 +649,7 @@
         },
         {
           "path": "SalvageDeals.toc",
-          "sha256": "4e2ac6e69e675b4b9dfa6a49da4707461a3fd94a8b30d80c200ea8cd3d770104",
+          "sha256": "375572a23d9723b005994fb3538849b6c225bd89c1bf2190b5f918ff717a294a",
           "size": 575
         },
         {
@@ -654,21 +659,21 @@
         },
         {
           "path": "UI.lua",
-          "sha256": "ce4accae9ad135d40ef0bfe5f1a6af506bed84d264c82d1734d1ea709e2bce7a",
-          "size": 116125
+          "sha256": "029d7df19ab849f39ab76f577ddd52555c92f79202588670680fc8ca38e6092f",
+          "size": 116881
         }
       ],
       "folder": "SalvageDeals",
       "gameType": "forever",
-      "hash": "a69e5f785a01851208ec9c4ddcdada57c3211dd85790591aca2578c0502d8d69",
+      "hash": "cb0c638a8938bd3e7675e53fa61bc0da7788d77afa1371a9e7382878c4759d10",
       "icon": "Interface\\Icons\\Trade_Enchanting",
       "id": "SalvageDeals",
       "interface": 16001,
       "notes": "Ranks every craftable weapon and armour by what its disenchant materials actually sell for at the auction house. Craft it, break it, sell what falls out.",
       "savedVariables": "SalvageDealsDB",
-      "size": 782369,
+      "size": 783500,
       "title": "Salvage Deals",
-      "version": "1.9.1"
+      "version": "1.9.2"
     },
     {
       "author": "hecto",
@@ -749,7 +754,7 @@
     }
   ],
   "branch": "main",
-  "generated": "2026-12-16T03:12:09Z",
+  "generated": "2026-12-18T05:01:23Z",
   "generator": "ForeverAddons 1.0.0",
   "name": "Forever Addons",
   "repository": "https://github.com/hectorborges/ForeverAddons.git",
